@@ -81,3 +81,38 @@ fn audit_refuses_symlinks() {
         Some(2)
     );
 }
+
+#[test]
+fn audit_discovers_and_selects_atto_alongside_legacy_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["new.atto", "existing.ores", "ignore.txt"] {
+        fs::write(dir.path().join(name), "catch(error) {}").unwrap();
+    }
+    for binary in [
+        env!("CARGO_BIN_EXE_atto-test"),
+        env!("CARGO_BIN_EXE_oreslang-test"),
+    ] {
+        for (args, count) in [
+            (vec![], 2),
+            (vec!["--audit-file", "new.atto"], 1),
+            (vec!["--audit-file", "existing.ores"], 1),
+        ] {
+            let result = Command::new(binary)
+                .arg("--root")
+                .arg(dir.path())
+                .args(["--anti-patterns", "--fail-on", "low"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(1), "{result:?}");
+            assert_eq!(
+                String::from_utf8_lossy(&result.stdout)
+                    .matches("ANTI001")
+                    .count(),
+                count
+            );
+        }
+    }
+    let invalid = cli(dir.path(), &["--audit", "--audit-file", "ignore.txt"]);
+    assert_eq!(invalid.status.code(), Some(2));
+}
