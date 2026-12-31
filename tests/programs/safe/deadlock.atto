@@ -1,0 +1,24 @@
+// The fix: both tasks take the two tokens in the same order.
+pub susp fnc main(): int {
+  val left = Channel<int>.bounded(1);
+  val right = Channel<int>.bounded(1);
+  writech left, 1;
+  writech right, 1;
+  val one = task<int> {
+    val a = readch left;
+    val b = readch right;
+    writech right, 1;
+    writech left, 1;
+    return 1;
+  };
+  val two = task<int> {
+    val a = readch left;
+    val b = readch right;
+    writech left, 1;
+    writech right, 1;
+    return 1;
+  };
+  val int first = await one;
+  val int second = await two;
+  return 0;
+}

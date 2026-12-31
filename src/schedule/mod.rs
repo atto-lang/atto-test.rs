@@ -1,0 +1,359 @@
+//! `atto test --race FILE.atto` and `atto test --fuzz FILE.atto`: compiled
+//! programs, run in chosen orders and with chosen input.
+
+mod explore;
+mod order;
+mod pattern;
+mod report;
+mod run;
+#[cfg(all(test, unix))]
+mod tests;
+mod toolchain;
+mod trace;
+
+use explore::{Exploration, Limits};
+use report::Explained;
+use run::{Input, Plan, Program};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use toolchain::{Toolchain, Wanted};
+
+#[derive(Debug)]
+struct Options {
+    root: PathBuf,
+    files: Vec<PathBuf>,
+    wanted: Wanted,
+    schedule: Option<Plan>,
+    limits: Limits,
+    timeout: Duration,
+    turns: u64,
+    input: Input,
+    stdin: Option<PathBuf>,
+    report: Option<PathBuf>,
+    index: bool,
+    json: bool,
+    allow: Vec<String>,
+}
+
+fn is_source(arg: &OsString) -> bool {
+    let path = Path::new(arg);
+    return path.extension().is_some_and(|ext| ext == "atto" || ext == "ores");
+}
+
+/// Whether these arguments name programs to run under control. The older
+/// forms of `--race` and `--fuzz` take no source files.
+pub fn wanted(args: &[OsString]) -> bool {
+    let own: Vec<&OsString> = args.iter().take_while(|arg| *arg != "--").collect();
+    return own.iter().any(|arg| *arg == "--race" || *arg == "--fuzz")
+        && own.iter().enumerate().any(|(at, arg)| {
+            let value = at > 0 && own[at - 1].to_str().is_some_and(|before| before.starts_with("--") && !SWITCHES.contains(&before));
+            is_source(arg) && !value
+        });
+}
+
+const SWITCHES: [&str; 4] = ["--race", "--fuzz", "--json", "--no-index"];
+
+fn number(name: &str, value: &str, most: u64) -> Result<u64, String> {
+    return value
+        .parse::<u64>()
+        .ok()
+        .filter(|number| (1..=most).contains(number))
+        .ok_or_else(|| format!("{name} must be 1..{most}"));
+}
+
+fn parse(args: &[OsString]) -> Result<Options, String> {
+    let cores = std::thread::available_parallelism().map_or(2, usize::from);
+    let mut out = Options {
+        root: PathBuf::from("."),
+        files: Vec::new(),
+        wanted: Wanted::default(),
+        schedule: None,
+        limits: Limits { schedules: 2000, time: Duration::from_secs(30), jobs: (cores / 2).clamp(1, 8), seed: 1 },
+        timeout: Duration::from_secs(20),
+        turns: 20000,
+        input: Input::default(),
+        stdin: None,
+        report: None,
+        index: true,
+        json: false,
+        allow: Vec::new(),
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    let mut at = 0;
+    while at < args.len() {
+        let word = args[at].to_str().ok_or("non-UTF-8 argument")?;
+        if word == "--" {
+            for arg in &args[at + 1..] {
+                out.input.args.push(arg.to_str().ok_or("non-UTF-8 argument")?.to_owned());
+            }
+            break;
+        }
+        at += 1;
+        if !word.starts_with("--") {
+            if !is_source(&args[at - 1]) {
+                return Err(format!("{word} is not an .atto file"));
+            }
+            out.files.push(PathBuf::from(word));
+            continue;
+        }
+        let (name, inline) = word.split_once('=').map_or((word, None), |(name, value)| (name, Some(value.to_owned())));
+        if !seen.insert(name.to_owned()) {
+            return Err(format!("duplicate test option: {name}"));
+        }
+        if SWITCHES.contains(&name) && inline.is_none() {
+            match name {
+                "--json" => out.json = true,
+                "--no-index" => out.index = false,
+                _ => {}
+            }
+            continue;
+        }
+        let mut value = || -> Result<String, String> {
+            if let Some(value) = &inline {
+                return Ok(value.clone());
+            }
+            at += 1;
+            return args.get(at - 1).and_then(|arg| arg.to_str()).map(str::to_owned).ok_or_else(|| format!("{name} needs a value"));
+        };
+        match name {
+            "--root" => out.root = value()?.into(),
+            "--compiler" => out.wanted.compiler = Some(value()?.into()),
+            "--runtime" => out.wanted.runtime = Some(value()?.into()),
+            "--schedule" => out.schedule = Some(Plan::parse(&value()?)?),
+            "--max-schedules" => out.limits.schedules = number(name, &value()?, 1_000_000)? as usize,
+            "--budget" => out.limits.time = Duration::from_secs(number(name, &value()?, 86400)?),
+            "--jobs" => out.limits.jobs = number(name, &value()?, 256)? as usize,
+            "--timeout" => out.timeout = Duration::from_secs(number(name, &value()?, 600)?),
+            "--turns" => out.turns = number(name, &value()?, 1_000_000)?,
+            "--seed" => out.limits.seed = value()?.parse().map_err(|_| "invalid --seed")?,
+            "--stdin" => out.stdin = Some(value()?.into()),
+            "--report" => out.report = Some(value()?.into()),
+            _ => return Err(format!("unsupported option for a program under test: {name}")),
+        }
+    }
+    return Ok(out);
+}
+
+/// Settings from the project's test manifest; arguments go first.
+fn configure(options: &mut Options) -> Result<(), String> {
+    let config = crate::runtime::manifest(&options.root)?;
+    let table = |name: &str| config.get(name).and_then(|value| value.as_table());
+    let path = |name: &str| {
+        table("toolchain").and_then(|table| table.get(name)).and_then(|value| value.as_str()).map(|text| options.root.join(text))
+    };
+    options.wanted.compiler = options.wanted.compiler.take().or_else(|| path("compiler"));
+    options.wanted.runtime = options.wanted.runtime.take().or_else(|| path("runtime"));
+    if let Some(list) = table("race").and_then(|table| table.get("allow")) {
+        let texts = list.as_array().and_then(|list| list.iter().map(|one| one.as_str().map(str::to_owned)).collect::<Option<Vec<_>>>());
+        options.allow = texts.ok_or("[race].allow must be a list of names such as \"Account.balance\"")?;
+    }
+    return Ok(());
+}
+
+struct Tested {
+    file: PathBuf,
+    digest: String,
+    result: Result<Exploration, String>,
+    findings: Vec<Explained>,
+}
+
+impl Tested {
+    fn code(&self) -> i32 {
+        if self.findings.iter().any(|one| !one.allowed) {
+            return 1;
+        }
+        return i32::from(self.result.is_err()) * 2;
+    }
+}
+
+pub fn run(args: &[OsString]) -> i32 {
+    match command(args) {
+        Ok(code) => return code,
+        Err(error) => {
+            eprintln!("atto test: {error}");
+            return 2;
+        }
+    }
+}
+
+fn command(args: &[OsString]) -> Result<i32, String> {
+    if std::env::var_os("ATTO_TEST_GUEST").is_some() {
+        return Err("nested `atto test` from inside a test guest refused".into());
+    }
+    let mut options = parse(args)?;
+    configure(&mut options)?;
+    if let Some(file) = &options.stdin {
+        options.input.stdin = std::fs::read(file).map_err(|error| format!("{}: {error}", file.display()))?;
+    }
+    if options.files.iter().any(|file| !file.is_file()) {
+        let missing = options.files.iter().find(|file| !file.is_file()).map(|file| file.display().to_string());
+        return Err(format!("{}: no such file", missing.unwrap_or_default()));
+    }
+    let tools = Toolchain::find(std::mem::take(&mut options.wanted))?;
+    let work = tempfile::Builder::new().prefix("atto-test-").tempdir().map_err(|error| error.to_string())?;
+    if tools.cold() {
+        eprintln!("building the runtime for tests (once for each version of it)");
+    }
+    let mut programs = builds(&options, &tools, work.path());
+    if let Some(plan) = &options.schedule {
+        let program = programs.pop().filter(|_| programs.is_empty()).ok_or("--schedule needs exactly one file")??;
+        return replay(&options, &program, plan);
+    }
+    let mut tested = Vec::new();
+    for (file, program) in options.files.iter().zip(programs) {
+        let one = race(&options, file, program)?;
+        if !options.json {
+            print!("{}", summary(&options, &tools, &one));
+        }
+        tested.push(one);
+    }
+    let json = document("race", &tools, &tested);
+    if options.json {
+        println!("{json}");
+    }
+    save(&options, &json)?;
+    let code = tested.iter().map(Tested::code).fold(0, |all, one| if all == 1 || one == 1 { 1 } else { all.max(one) });
+    return Ok(code);
+}
+
+fn builds(options: &Options, tools: &Toolchain, work: &Path) -> Vec<Result<Program, String>> {
+    let build = |at: usize| -> Result<Program, String> {
+        let dir = work.join(at.to_string());
+        let binary = tools.build(&options.files[at], &dir, false)?;
+        let program = Program { binary, work: dir, input: options.input.clone(), timeout: options.timeout, turns: options.turns, env: Vec::new() };
+        // The first start can be slow, so it is made here, beside the others.
+        program.run(&Plan::default())?;
+        return Ok(program);
+    };
+    // The first one also builds the runtime that the others then share.
+    let all: Vec<usize> = (0..options.files.len()).collect();
+    let mut out: Vec<_> = all.iter().take(1).map(|at| build(*at)).collect();
+    out.extend(explore::parallel(options.limits.jobs.min(4), all.get(1..).unwrap_or(&[]), |at| build(*at)));
+    return out;
+}
+
+fn race(options: &Options, file: &Path, program: Result<Program, String>) -> Result<Tested, String> {
+    let bytes = std::fs::read(file).map_err(|error| format!("{}: {error}", file.display()))?;
+    let source = String::from_utf8_lossy(&bytes).into_owned();
+    let mut findings = Vec::new();
+    let result = program.and_then(|program| {
+        let mut result = explore::explore(&program, options.limits)?;
+        let found = std::mem::take(&mut result.findings);
+        findings = explore::parallel(options.limits.jobs, &found, |one| {
+            report::explain(&program, &source, &program.input, one.clone(), &options.allow)
+        });
+        return Ok(result);
+    });
+    return Ok(Tested { file: file.to_owned(), digest: toolchain::digest(&bytes), result, findings });
+}
+
+fn replay_command(options: &Options, tools: &Toolchain, file: &Path, plan: &Plan) -> String {
+    let mut out = format!("atto test --race {} --compiler {} --schedule {plan}", file.display(), tools.compiler.display());
+    if let Some(stdin) = &options.stdin {
+        out += &format!(" --stdin {}", stdin.display());
+    }
+    if !options.input.args.is_empty() {
+        out += &format!(" -- {}", options.input.args.join(" "));
+    }
+    return out;
+}
+
+fn summary(options: &Options, tools: &Toolchain, one: &Tested) -> String {
+    let file = one.file.display().to_string();
+    let mut out = String::new();
+    for finding in &one.findings {
+        out += &report::text(&file, finding, &replay_command(options, tools, &one.file, &finding.finding.plan));
+    }
+    match &one.result {
+        Err(error) => out += &format!("INCONCLUSIVE {file}: {error}\n"),
+        Ok(result) => {
+            let word = if one.code() == 0 { "ok  " } else { "FAIL" };
+            let scope = if result.exhaustive { "every order that can matter".to_owned() } else { format!("{} different orders", result.orders) };
+            let count = one.findings.iter().filter(|finding| !finding.allowed).count();
+            out += &format!(
+                "{word} {file}: {count} race{}, {scope}, {} runs, {} different result{}, {:.1}s\n",
+                if count == 1 { "" } else { "s" },
+                result.runs,
+                result.seen.len(),
+                if result.seen.len() == 1 { "" } else { "s" },
+                result.elapsed.as_secs_f64()
+            );
+            for limit in &result.limits {
+                out += &format!("     not everything was tried: {limit}\n");
+            }
+        }
+    }
+    return out;
+}
+
+fn replay(options: &Options, program: &Program, plan: &Plan) -> Result<i32, String> {
+    let run = program.run(plan)?;
+    if options.json {
+        println!("{{\"schema\":\"atto-race-replay/1\",\"schedule\":{},\"exit\":{},\"failed\":{}}}", report::quote(&plan.to_string()), report::quote(&run.outcome.exit), run.outcome.failed());
+    } else {
+        for step in report::steps_of(&run.trace) {
+            println!("{step}");
+        }
+        for line in run.outcome.failures.iter().chain(&run.outcome.state).chain(&run.outcome.output) {
+            println!("  {line}");
+        }
+        eprint!("{}", run.stderr);
+        println!("exit {}", run.outcome.exit);
+    }
+    if !run.trace.missed.is_empty() {
+        return Err("this schedule does not fit the program; was the source changed?".into());
+    }
+    return Ok(i32::from(run.outcome.failed()));
+}
+
+fn document(mode: &str, tools: &Toolchain, tested: &[Tested]) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+    let programs: Vec<String> = tested
+        .iter()
+        .map(|one| {
+            let status = ["pass", "race", "inconclusive"][one.code() as usize];
+            let (runs, orders, outcomes, exhaustive, elapsed) = one.result.as_ref().map_or((0, 0, 0, false, 0), |result| {
+                (result.runs, result.orders, result.seen.len(), result.exhaustive, result.elapsed.as_millis())
+            });
+            let limits: Vec<String> = match &one.result {
+                Ok(result) => result.limits.iter().map(|limit| report::quote(limit)).collect(),
+                Err(error) => vec![report::quote(error)],
+            };
+            let findings: Vec<String> = one.findings.iter().map(report::finding_json).collect();
+            format!(
+                "{{\"path\":{},\"sha256\":\"{}\",\"status\":\"{status}\",\"runs\":{runs},\"orders\":{orders},\"outcomes\":{outcomes},\
+                 \"exhaustive\":{exhaustive},\"elapsed_ms\":{elapsed},\"limits\":[{}],\"findings\":[{}]}}",
+                report::quote(&one.file.display().to_string()),
+                one.digest,
+                limits.join(","),
+                findings.join(",")
+            )
+        })
+        .collect();
+    return format!(
+        "{{\"schema\":\"atto-race-report/1\",\"mode\":\"{mode}\",\"unix_ms\":{now},\"compiler\":{},\"programs\":[{}]}}",
+        report::quote(&tools.name()),
+        programs.join(",")
+    );
+}
+
+/// Writes the report and hands it to atto-index when the project has an index.
+fn save(options: &Options, json: &str) -> Result<(), String> {
+    let file = options.report.clone().unwrap_or_else(|| options.root.join(".atto/test/race-report.json"));
+    let fail = |error: std::io::Error| format!("{}: {error}", file.display());
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(fail)?;
+    }
+    std::fs::write(&file, format!("{json}\n")).map_err(fail)?;
+    if options.index && options.root.join(".atto/index").is_dir() {
+        let tool = std::env::var_os("ATTO_INDEX").unwrap_or_else(|| "atto-index".into());
+        let out = std::process::Command::new(tool).arg("races").arg("ingest").arg(&file).arg("--root").arg(&options.root).output();
+        match out {
+            Ok(out) if out.status.success() => eprint!("{}", String::from_utf8_lossy(&out.stdout)),
+            Ok(out) => eprintln!("atto test: atto-index did not take the report: {}", String::from_utf8_lossy(&out.stderr).trim()),
+            Err(error) => eprintln!("atto test: this project has an index, but atto-index could not be started: {error}"),
+        }
+    }
+    return Ok(());
+}

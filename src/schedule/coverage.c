@@ -1,0 +1,49 @@
+/* Linked into programs that `atto test --fuzz` runs. The runner names a file
+ * in ATTO_FUZZ_COVERAGE; it holds hit counts of edges, then the operands of
+ * the last comparisons. A shared mapping keeps them when the program aborts. */
+#include <fcntl.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+enum { EDGES = 1 << 16, COMPARES = 1 << 12 };
+struct map {
+    uint8_t edges[EDGES];
+    uint64_t compared;
+    uint64_t operands[COMPARES][2];
+};
+static struct map *map;
+static uint32_t guards;
+
+void __sanitizer_cov_trace_pc_guard_init(uint32_t *start, uint32_t *stop) {
+    if (start == stop || *start) return;
+    for (uint32_t *at = start; at < stop; ++at) *at = guards++ % (EDGES - 1) + 1;
+    const char *path = getenv("ATTO_FUZZ_COVERAGE");
+    if (map || !path) return;
+    const int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (fd < 0 || ftruncate(fd, sizeof *map) != 0) return;
+    void *at = mmap(NULL, sizeof *map, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (at != MAP_FAILED) map = at;
+    close(fd);
+}
+void __sanitizer_cov_trace_pc_guard(uint32_t *guard) {
+    if (map && map->edges[*guard] != 255) ++map->edges[*guard];
+}
+static void compare(uint64_t a, uint64_t b) {
+    if (!map || a == b) return;
+    uint64_t *slot = map->operands[map->compared++ % COMPARES];
+    slot[0] = a;
+    slot[1] = b;
+}
+void __sanitizer_cov_trace_cmp1(uint8_t a, uint8_t b) { compare(a, b); }
+void __sanitizer_cov_trace_cmp2(uint16_t a, uint16_t b) { compare(a, b); }
+void __sanitizer_cov_trace_cmp4(uint32_t a, uint32_t b) { compare((uint64_t)(int32_t)a, (uint64_t)(int32_t)b); }
+void __sanitizer_cov_trace_cmp8(uint64_t a, uint64_t b) { compare(a, b); }
+void __sanitizer_cov_trace_const_cmp1(uint8_t a, uint8_t b) { compare(b, a); }
+void __sanitizer_cov_trace_const_cmp2(uint16_t a, uint16_t b) { compare(b, a); }
+void __sanitizer_cov_trace_const_cmp4(uint32_t a, uint32_t b) { compare((uint64_t)(int32_t)b, (uint64_t)(int32_t)a); }
+void __sanitizer_cov_trace_const_cmp8(uint64_t a, uint64_t b) { compare(b, a); }
+void __sanitizer_cov_trace_switch(uint64_t value, uint64_t *cases) {
+    for (uint64_t i = 0; i < cases[0] && i < 64; ++i) compare(value, cases[2 + i]);
+}

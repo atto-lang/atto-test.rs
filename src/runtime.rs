@@ -163,7 +163,7 @@ fn parse(args: &[OsString]) -> Result<Settings, String> {
     Ok(out)
 }
 
-fn manifest(root: &Path) -> Result<toml::Table, String> {
+pub(crate) fn manifest(root: &Path) -> Result<toml::Table, String> {
     match super::test_manifest_name(root)? {
         None => Ok(toml::Table::new()),
         Some(name) => super::read_bounded_project(root, Path::new(name))?

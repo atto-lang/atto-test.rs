@@ -1,0 +1,28 @@
+// Unordered messages touch the same field, but every order gives one result.
+define actor Counter as
+  let int total = 0;
+  receive(ActorMail<int> mail): void using state.write {
+    self.handle_state(critical-write |s| -> { s.total = s.total + mail.value; });
+  }
+end
+define actor Adder as
+  let ActorRef<Counter> target;
+  init(ActorRef<Counter> target): void using state.write {
+    self.handle_state(critical-write |s| -> { s.target = target; });
+  }
+  receive(ActorMail<int> mail): void using state.read {
+    val target = self.handle_state(critical-read |s| -> s.target);
+    target.send(1);
+    target.send(2);
+  }
+end
+pub fnc main(): int {
+  val counter = spawn Counter();
+  val one = spawn Adder(counter);
+  val two = spawn Adder(counter);
+  val three = spawn Adder(counter);
+  one.send(1);
+  two.send(1);
+  three.send(1);
+  return 0;
+}

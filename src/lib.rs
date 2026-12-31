@@ -11,6 +11,7 @@ mod race_offline;
 pub mod reactive;
 pub mod reactive_async;
 mod runtime;
+mod schedule;
 
 use std::ffi::OsString;
 use std::fs;
@@ -400,6 +401,9 @@ Exit 0: scoped observed pass; 1: finding/failure; 2: invalid/inconclusive."#
                 return 2;
             }
         }
+    }
+    if schedule::wanted(&args) {
+        return schedule::run(&args);
     }
     // Reject direct and symlinked aliases to this executable and its
     // launch wrappers. This keeps a mistaken legacy override from spawning
