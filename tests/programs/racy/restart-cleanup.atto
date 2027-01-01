@@ -1,15 +1,17 @@
 // One receive fails while another one waits inside try/finally. Its cleanup
 // writes state and tells another actor.
 define actor Log as
-  let int told = 0;
+  state { let int told = 0; }
   receive(ActorMail<int> mail): void using state.read, state.write {
     self.handle_state(critical-write |s| -> { s.told = s.told * 10 + mail.value; });
   }
 end
 define actor Worker as
-  let ActorRef<Log> log;
-  let int open = 0;
-  let int done = 0;
+  state {
+    let ActorRef<Log> log;
+    let int open = 0;
+    let int done = 0;
+  }
   init(ActorRef<Log> log): void using state.write {
     self.handle_state(critical-write |s| -> { s.log = log; });
   }

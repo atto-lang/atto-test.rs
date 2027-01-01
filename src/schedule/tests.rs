@@ -95,7 +95,7 @@ fn planted_races_are_found_and_fixed_programs_pass() {
 fn a_receive_that_is_cut_short_did_not_fail() {
     let tools = Toolchain::find(Wanted::default()).unwrap();
     let work = tempfile::tempdir().unwrap();
-    for name in ["end/main-fails", "end/slow-cleanup"] {
+    for name in ["end/main-fails", "end/slow-cleanup", "end/throw-during-cleanup"] {
         let result = explore(&program(&tools, name, work.path()), LIMITS).unwrap();
         let found: Vec<_> = result.findings.iter().map(|one| one.key.class).collect();
         assert!(result.exhaustive && matches!(found[..], [Class::Failure]), "{name}: {found:?}");

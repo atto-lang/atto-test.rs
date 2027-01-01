@@ -1,6 +1,6 @@
 // main fails while two receives wait: their cleanup and then tear_down use the state
 define actor Keeper as
-  let int open = 0;
+  state { let int open = 0; }
   susp receive(ActorMail<int> mail): void using state.read, state.write {
     self.handle_state(critical-write |s| -> { s.open = s.open + 1; });
     try { await process.sleep_async(600000); }

@@ -1,12 +1,14 @@
 // One receive throws while another waits. The cleanup of the other one waits for
 // a second, which is less than the time limit, so `open` is always 0 again.
 define actor Gate as
-  let int n = 0;
+  state { let int n = 0; }
   receive(ActorMail<int> mail): void {}
 end
 define actor Worker as
-  let ActorRef<Gate> gate;
-  let int open = 0;
+  state {
+    let ActorRef<Gate> gate;
+    let int open = 0;
+  }
   init(ActorRef<Gate> gate): void using state.write {
     self.handle_state(critical-write |s| -> { s.gate = gate; });
   }

@@ -1,6 +1,6 @@
 // main returns while receives wait, and their cleanup waits longer than it may.
 define actor Worker as
-  let int n = 0;
+  state { let int n = 0; }
   susp receive(ActorMail<int> mail): void using state.read, state.write {
     try { await process.sleep_async(600000); }
     finally {
