@@ -12,7 +12,7 @@ use std::time::Duration;
 
 const LIMITS: Limits = Limits { schedules: 20_000, time: Duration::from_secs(60), jobs: 4, seed: 1, any_exit: false };
 
-const PROGRAMS: [(&str, Option<(Class, &str)>); 26] = [
+const PROGRAMS: [(&str, Option<(Class, &str)>); 25] = [
     ("racy/after-columns", Some((Class::Order, "Log.last"))),
     ("racy/array-order", Some((Class::Order, "Log.lines"))),
     ("safe/array-order", None),
@@ -36,7 +36,6 @@ const PROGRAMS: [(&str, Option<(Class, &str)>); 26] = [
     ("safe/lost-update", None),
     ("safe/mailbox-overflow", None),
     ("safe/oversold", None),
-    ("safe/slow-cleanup", None),
     ("safe/stop-cleanup", None),
     ("safe/use-before-ready", None),
 ];
@@ -89,17 +88,19 @@ fn planted_races_are_found_and_fixed_programs_pass() {
     });
 }
 
-/// Main fails while two receives wait. They are cut short, which is no
-/// failure of theirs, so the order in which that happens is no race.
+/// Receives wait when main fails, or when another receive throws. They are cut
+/// short, which is no failure of theirs, so the order of that is no race.
 #[test]
 #[ignore = "needs ATTO_COMPILER and ATTO_RUNTIME_DIR"]
 fn a_receive_that_is_cut_short_did_not_fail() {
     let tools = Toolchain::find(Wanted::default()).unwrap();
     let work = tempfile::tempdir().unwrap();
-    let result = explore(&program(&tools, "end/main-fails", work.path()), LIMITS).unwrap();
-    let found: Vec<_> = result.findings.iter().map(|one| one.key.class).collect();
-    assert!(result.exhaustive && matches!(found[..], [Class::Failure]), "{found:?}");
-    assert_eq!(result.seen.len(), 1, "{:?}", result.seen);
+    for name in ["end/main-fails", "end/slow-cleanup"] {
+        let result = explore(&program(&tools, name, work.path()), LIMITS).unwrap();
+        let found: Vec<_> = result.findings.iter().map(|one| one.key.class).collect();
+        assert!(result.exhaustive && matches!(found[..], [Class::Failure]), "{name}: {found:?}");
+        assert_eq!(result.seen.len(), 1, "{name}: {:?}", result.seen);
+    }
 }
 
 /// A cleanup that hangs ends at its time limit. That may not depend on how fast
@@ -109,7 +110,7 @@ fn a_receive_that_is_cut_short_did_not_fail() {
 fn a_plan_means_one_run_when_cleanup_hangs() {
     let tools = Toolchain::find(Wanted::default()).unwrap();
     let work = tempfile::tempdir().unwrap();
-    for name in ["end/cleanup-hangs", "end/cleanup-waits-forever", "safe/slow-cleanup"] {
+    for name in ["end/cleanup-hangs", "end/cleanup-waits-forever", "end/slow-cleanup"] {
         let program = program(&tools, name, work.path());
         for seed in 0..25 {
             let plan = Plan { picks: Vec::new(), seed: (seed > 0).then_some(seed) };
