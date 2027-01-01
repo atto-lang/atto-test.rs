@@ -73,7 +73,7 @@ pub fn overlaps(trace: &Trace) -> Vec<Overlap> {
                     }
                     continue;
                 }
-                Event::Send { frame, .. } | Event::Stop { frame, .. } | Event::End { frame, ok: false } => {
+                Event::Send { frame, .. } | Event::Stop { frame, .. } | Event::End { frame, ok: false, cut: false } => {
                     effects.push((frame, turn));
                     continue;
                 }
@@ -162,5 +162,7 @@ mod tests {
         assert_eq!(run(0, "R 9 0 1\nW 9 0 2\nD 1 m 1\nR 10 0 2\nW 10 0 3\n"), [], "one step each");
         assert_eq!(run(0, "R 9 0 1\nD 1 m 1\nW 10 0 1\nD 1 w 1\nW 9 0 5\n"), [], "the other write changed nothing");
         assert_eq!(run(0, "R 9 0 1\nD 1 m 1\nW 10 0 2\nD 1 w 1\n"), [], "nothing is done with the old value");
+        assert_eq!(run(0, "R 9 0 1\nD 1 m 1\nW 10 0 2\nD 1 w 1\nE 9 2\n"), [], "it was cut short");
+        assert_eq!(run(0, "R 9 0 1\nD 1 m 1\nW 10 0 2\nD 1 w 1\nE 9 0\n"), [Kind::StaleDecision], "it failed");
     }
 }

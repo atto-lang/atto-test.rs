@@ -12,7 +12,7 @@ use std::time::Duration;
 
 const LIMITS: Limits = Limits { schedules: 20_000, time: Duration::from_secs(60), jobs: 4, seed: 1, any_exit: false };
 
-const PROGRAMS: [(&str, Option<(Class, &str)>); 23] = [
+const PROGRAMS: [(&str, Option<(Class, &str)>); 26] = [
     ("racy/after-columns", Some((Class::Order, "Log.last"))),
     ("racy/array-order", Some((Class::Order, "Log.lines"))),
     ("safe/array-order", None),
@@ -25,6 +25,7 @@ const PROGRAMS: [(&str, Option<(Class, &str)>); 23] = [
     ("racy/oversold", Some((Class::StaleDecision, "Seats.free"))),
     ("racy/reentrant-array", Some((Class::LostUpdate, "Stock.counts"))),
     ("racy/reentrant-scan", Some((Class::LostUpdate, "Stock.counts"))),
+    ("racy/restart-cleanup", Some((Class::Order, "Worker.done"))),
     ("racy/send-after-stop", Some((Class::Shutdown, "Sink"))),
     ("racy/sleep-is-not-a-lock", Some((Class::Timing, "Worker.ready"))),
     ("racy/use-before-ready", Some((Class::Order, "Cache.value"))),
@@ -35,6 +36,8 @@ const PROGRAMS: [(&str, Option<(Class, &str)>); 23] = [
     ("safe/lost-update", None),
     ("safe/mailbox-overflow", None),
     ("safe/oversold", None),
+    ("safe/slow-cleanup", None),
+    ("safe/stop-cleanup", None),
     ("safe/use-before-ready", None),
 ];
 
@@ -84,6 +87,37 @@ fn planted_races_are_found_and_fixed_programs_pass() {
         let varies = expected.is_some() && !name.contains("reentrant");
         assert_eq!(varies, result.seen.len() > 1, "{name}");
     });
+}
+
+/// Main fails while two receives wait. They are cut short, which is no
+/// failure of theirs, so the order in which that happens is no race.
+#[test]
+#[ignore = "needs ATTO_COMPILER and ATTO_RUNTIME_DIR"]
+fn a_receive_that_is_cut_short_did_not_fail() {
+    let tools = Toolchain::find(Wanted::default()).unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let result = explore(&program(&tools, "end/main-fails", work.path()), LIMITS).unwrap();
+    let found: Vec<_> = result.findings.iter().map(|one| one.key.class).collect();
+    assert!(result.exhaustive && matches!(found[..], [Class::Failure]), "{found:?}");
+    assert_eq!(result.seen.len(), 1, "{:?}", result.seen);
+}
+
+/// A cleanup that hangs ends at its time limit. That may not depend on how fast
+/// this computer is, or a plan would not say what a run does.
+#[test]
+#[ignore = "needs ATTO_COMPILER and ATTO_RUNTIME_DIR"]
+fn a_plan_means_one_run_when_cleanup_hangs() {
+    let tools = Toolchain::find(Wanted::default()).unwrap();
+    let work = tempfile::tempdir().unwrap();
+    for name in ["end/cleanup-hangs", "end/cleanup-waits-forever", "safe/slow-cleanup"] {
+        let program = program(&tools, name, work.path());
+        for seed in 0..25 {
+            let plan = Plan { picks: Vec::new(), seed: (seed > 0).then_some(seed) };
+            let runs = parallel(4, &[0; 12], |_| program.run(&plan).unwrap());
+            assert!(runs.iter().all(|run| run.text == runs[0].text), "{name}: plan {seed} has several runs");
+            assert_eq!(runs[0].trace.stopped, None, "{name}: plan {seed}");
+        }
+    }
 }
 
 fn fuzz_limits(jobs: usize, orders: bool) -> super::fuzz::Limits {

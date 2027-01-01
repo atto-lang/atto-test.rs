@@ -37,7 +37,8 @@ in either order with the same result are not a race.
 
 The result of a run is its exit code, failures, refused messages, the final
 state of every actor, and the set of printed lines. The order of printed lines
-does not count.
+does not count. A receive that is cut short, because its actor restarts or the
+program ends, did not fail; what it left undone shows in the state.
 
 ## Reading a report
 
@@ -158,6 +159,9 @@ atto-index.rs.
   described in detail, so races on their state are not explained.
 - Files, network and the real clock are outside its control. A program that uses
   them may not repeat exactly; the report says so when that happens.
+- The runtime gives cleanup a few seconds before a restart and at the end of the
+  program. A run reaches that limit only when nothing else can go on, so a cleanup
+  that would be cut off on a stalled computer is not reported.
 - It runs the program on one thread. It does not look for errors in the runtime's
   own threads; that is the work of ThreadSanitizer on the runtime.
 - "Every order that can matter" rests on one table of which operations depend on

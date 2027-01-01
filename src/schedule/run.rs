@@ -207,7 +207,8 @@ fn outcome(trace: &Trace, exit: String, stdout: &str) -> Outcome {
     let mut refused: BTreeMap<String, usize> = BTreeMap::new();
     for event in trace.turns.iter().flat_map(|turn| &turn.events) {
         match event {
-            Event::End { frame, ok: false } => failures.push(match trace.frames.get(frame) {
+            // What one that was cut short left undone shows in the state.
+            Event::End { frame, ok: false, cut: false } => failures.push(match trace.frames.get(frame) {
                 Some(info) => {
                     let name = trace.type_name(info.actor);
                     match info.role {

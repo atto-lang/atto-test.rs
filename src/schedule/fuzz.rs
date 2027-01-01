@@ -88,7 +88,7 @@ pub fn features(run: &Run) -> Vec<u64> {
             Event::Read { frame, field, .. } => hash(&[4, of(frame), field as u64]),
             Event::Write { frame, field, value } => hash(&[5, of(frame), field as u64, bucket(value.unsigned_abs()), (value < 0).into()]),
             Event::Wait { frame, kind, .. } => hash(&[6, of(frame), kind.into()]),
-            Event::End { frame, ok } => hash(&[7, of(frame), ok.into()]),
+            Event::End { frame, ok, cut } => hash(&[7, of(frame), u64::from(ok) + 2 * u64::from(cut)]),
             Event::Stop { actor, .. } => hash(&[8, ty(actor)]),
             _ => continue,
         };

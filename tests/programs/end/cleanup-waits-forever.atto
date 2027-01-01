@@ -1,0 +1,11 @@
+// The cleanup waits for a value that nobody writes, and no timer is left.
+pub susp fnc main(): int {
+  val never = Channel<int>.bounded(1);
+  val work = task<int> {
+    try { await process.sleep_async(600000); }
+    finally { val n = readch never; }
+    return 1;
+  };
+  await process.sleep_async(5);
+  throw! new Error("end");
+}
