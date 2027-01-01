@@ -1,0 +1,33 @@
+// The lost update needs the right input first: two payments, and only after
+// the account was opened.
+define enum Step { Open { amount: int }, Pay { amount: int }, }
+define actor Account as
+  let bool open = false;
+  let int balance = 0;
+  susp receive(ActorMail<Step> mail): void using state.read, state.write {
+    do match mail.value over
+      on Open { amount } -> { self.handle_state(critical-write |s| -> { s.open = true; s.balance = amount; }); }
+      on Pay { amount } -> {
+        val bool open = self.handle_state(critical-read |s| -> s.open);
+        if open do
+          val int before = self.handle_state(critical-read |s| -> s.balance);
+          await process.sleep_async(5);
+          self.handle_state(critical-write |s| -> { s.balance = before - amount; });
+        fi
+      }
+    end
+  }
+end
+pub susp fnc main(): int {
+  val account = spawn Account();
+  loop {
+    val next = readch stdio.in;
+    if next.is_err() do return 2; fi
+    val line = next.unwrap();
+    if line.is_none() do return 0; fi
+    val text = line.unwrap();
+    if text eq "open" do account.send(Step.Open { amount: 100 }); fi
+    if text eq "pay" do account.send(Step.Pay { amount: 30 }); fi
+  }
+  return 0;
+}

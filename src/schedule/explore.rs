@@ -3,7 +3,7 @@
 
 use super::order::{hash, Cause, Order, Race};
 use super::pattern::{overlaps, Kind, Overlap};
-use super::run::{Outcome, Plan, Program, Run};
+use super::run::{Input, Outcome, Plan, Program, Run};
 use super::trace::{Event, Stopped, Trace, TIME};
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -16,6 +16,8 @@ pub struct Limits {
     pub time: Duration,
     pub jobs: usize,
     pub seed: u64,
+    /// An exit code that main returns is an answer, not a failure.
+    pub any_exit: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -106,6 +108,10 @@ pub fn parallel<T: Sync, R: Send>(jobs: usize, items: &[T], work: impl Fn(&T) ->
 }
 
 pub fn explore(program: &Program, limits: Limits) -> Result<Exploration, String> {
+    return explore_with(program, &program.input, limits);
+}
+
+pub fn explore_with(program: &Program, input: &Input, limits: Limits) -> Result<Exploration, String> {
     let started = Instant::now();
     let mut out = Exploration { exhaustive: true, ..Exploration::default() };
     let mut nodes: Vec<Node> = Vec::new();
@@ -130,7 +136,7 @@ pub fn explore(program: &Program, limits: Limits) -> Result<Exploration, String>
             out.limits.insert(format!("the {what} budget ended with more orders to try"));
             break;
         }
-        let size = if out.runs == 0 { 1 } else { left.min(limits.jobs * 4) };
+        let size = if out.runs == 0 { 1 } else { left.min(32) };
         let mut plans = Vec::new();
         // When there is much more to try than fits, look far away as well.
         let far = if waiting > size * 4 { size / 4 } else { 0 };
@@ -148,7 +154,7 @@ pub fn explore(program: &Program, limits: Limits) -> Result<Exploration, String>
             }
         }
         wave += 1;
-        let results = parallel(limits.jobs, &plans, |(plan, _)| program.run(plan).map(|run| study(&run)));
+        let results = parallel(limits.jobs, &plans, |(plan, _)| program.run_with(plan, input).map(|run| study(&run)));
         for ((plan, parent), result) in plans.into_iter().zip(results) {
             out.runs += 1;
             let study = match result {
@@ -197,14 +203,14 @@ pub fn explore(program: &Program, limits: Limits) -> Result<Exploration, String>
     for node in random {
         if known.insert(node.outcome.clone()) {
             // Only the random orders reached this: write it as few choices.
-            if let Some(node) = shrink(program, &node)? {
+            if let Some(node) = shrink(program, input, &node)? {
                 let key = Key { class: Class::Order, subject: String::new() };
                 nodes.push(Node { parent: Some((0, key)), ..node });
             }
         }
     }
     out.seen = known;
-    out.findings = judge(&nodes);
+    out.findings = judge(&nodes, limits.any_exit);
     out.elapsed = started.elapsed();
     return Ok(out);
 }
@@ -327,8 +333,8 @@ pub fn waits(trace: &Trace) -> String {
 }
 
 /// Writes a random run as picks and drops the ones that do not matter.
-fn shrink(program: &Program, node: &Node) -> Result<Option<Node>, String> {
-    let run = program.run(&node.plan)?;
+fn shrink(program: &Program, input: &Input, node: &Node) -> Result<Option<Node>, String> {
+    let run = program.run_with(&node.plan, input)?;
     let mut picks: Vec<(u64, i64)> = Vec::new();
     for (step, turn) in run.trace.turns.iter().enumerate().filter(|(_, turn)| turn.lanes.len() > 1) {
         picks.push((step as u64, turn.lane));
@@ -338,7 +344,7 @@ fn shrink(program: &Program, node: &Node) -> Result<Option<Node>, String> {
     }
     let attempt = |picks: &[(u64, i64)]| {
         let plan = Plan { picks: picks.to_vec(), seed: None };
-        return program.run(&plan).ok().filter(|run| run.outcome == node.outcome).map(|run| (plan, run));
+        return program.run_with(&plan, input).ok().filter(|run| run.outcome == node.outcome).map(|run| (plan, run));
     };
     let Some(mut best) = attempt(&picks) else { return Ok(None) };
     let mut size = picks.len().div_ceil(2);
@@ -371,7 +377,7 @@ fn shrink(program: &Program, node: &Node) -> Result<Option<Node>, String> {
     }));
 }
 
-fn judge(nodes: &[Node]) -> Vec<Finding> {
+fn judge(nodes: &[Node], any_exit: bool) -> Vec<Finding> {
     let mut found: BTreeMap<Key, Finding> = BTreeMap::new();
     let add = |found: &mut BTreeMap<Key, Finding>, key: Key, bad: &Node, good: Option<&Node>| {
         let finding = Finding {
@@ -415,7 +421,8 @@ fn judge(nodes: &[Node]) -> Vec<Finding> {
             add(&mut found, key.clone(), node, None);
         }
     }
-    if let Some(node) = nodes.iter().find(|node| node.outcome.failed() && !limited(node)) {
+    let failed = |node: &&Node| if any_exit { node.outcome.crash().is_some() } else { node.outcome.failed() };
+    if let Some(node) = nodes.iter().filter(|node| !limited(node)).find(failed) {
         if found.values().all(|finding| !finding.outcome.failed()) {
             let class = if node.waits.is_empty() { Class::Failure } else { Class::Deadlock };
             let subject = if node.waits.is_empty() { node.outcome.unlike(&Outcome { exit: "0".into(), ..Outcome::default() }) } else { node.waits.clone() };

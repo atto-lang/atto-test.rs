@@ -11,6 +11,7 @@ mod race_offline;
 pub mod reactive;
 pub mod reactive_async;
 mod runtime;
+#[cfg(unix)]
 mod schedule;
 
 use std::ffi::OsString;
@@ -402,6 +403,7 @@ Exit 0: scoped observed pass; 1: finding/failure; 2: invalid/inconclusive."#
             }
         }
     }
+    #[cfg(unix)]
     if schedule::wanted(&args) {
         return schedule::run(&args);
     }

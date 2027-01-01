@@ -1,0 +1,19 @@
+// Fails only after a line "strict", for a line that starts with "limit=" and
+// is exactly 23 characters long. Random bytes never get there.
+pub susp fnc main(): int {
+  let mut bool strict = false;
+  loop {
+    val next = readch stdio.in;
+    if next.is_err() do return 2; fi
+    val line = next.unwrap();
+    if line.is_none() do return 0; fi
+    val text = line.unwrap();
+    if text eq "strict" do strict = true; fi
+    if strict do
+      if text.starts_with("limit=") do
+        if text.length * 7 eq 161 do panic! new Error("bad limit"); fi
+      fi
+    fi
+  }
+  return 0;
+}

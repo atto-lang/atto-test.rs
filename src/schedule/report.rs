@@ -45,7 +45,12 @@ fn split(subject: &str) -> (&str, Option<&str>) {
     return subject.split_once('.').map_or((subject, None), |(actor, field)| (actor, Some(field)));
 }
 
-pub fn meaning(class: Class) -> &'static str {
+fn what(explained: &Explained) -> &'static str {
+    let class = explained.finding.key.class;
+    return if class == Class::Failure && !explained.input.stdin.is_empty() { "the program fails on this input" } else { meaning(class) };
+}
+
+fn meaning(class: Class) -> &'static str {
     return match class {
         Class::Deadlock => "the program can stop with everyone waiting for each other",
         Class::LostUpdate => "a receive reads the field, waits, and then writes over what another receive wrote meanwhile",
@@ -192,7 +197,7 @@ pub fn text(file: &str, explained: &Explained, replay: &str) -> String {
     };
     let label = if explained.allowed { "allowed" } else { "RACE" };
     let label = if finding.key.class == Class::Failure { "FAIL" } else { label };
-    let _ = writeln!(out, "{label} {}{subject}: {}", finding.key.class.name(), meaning(finding.key.class));
+    let _ = writeln!(out, "{label} {}{subject}: {}", finding.key.class.name(), what(explained));
     for place in &explained.places {
         let _ = writeln!(out, "    {file}:{}: {} {}", place.line, if place.write { "write" } else { "read " }, place.text);
     }
@@ -257,7 +262,7 @@ pub fn finding_json(explained: &Explained) -> String {
         quote(&finding.key.subject),
         known(Some(actor)),
         known(field),
-        quote(meaning(finding.key.class)),
+        quote(what(explained)),
         quote(&finding.plan.to_string()),
         list(explained.input.args.iter().map(|arg| quote(arg))),
         quote(&String::from_utf8_lossy(&explained.input.stdin)),

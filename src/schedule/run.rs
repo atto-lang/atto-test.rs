@@ -1,16 +1,12 @@
 //! Runs a controlled program once.
 
-use super::trace::{Role, Stopped, Trace, Event};
+use super::server::Server;
+use super::trace::{Event, Role, Stopped, Trace};
 use std::collections::BTreeMap;
-use std::io::Read;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
-
-const MAX_OUTPUT: u64 = 1 << 20;
-pub const EXIT_DEADLOCK: i32 = 97;
-pub const EXIT_TURNS: i32 = 98;
+use std::sync::Mutex;
+use std::time::Duration;
 
 /// The choices that differ from the runtime's own order.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -41,7 +37,7 @@ impl Plan {
         return Ok(Self { picks, seed: None });
     }
 
-    fn directives(&self, turns: u64) -> String {
+    pub fn directives(&self, turns: u64) -> String {
         let mut out = format!("turns {turns}\n");
         if let Some(seed) = self.seed {
             out += &format!("random {seed}\n");
@@ -85,6 +81,18 @@ pub struct Outcome {
 }
 
 impl Outcome {
+    /// How the run failed, if it did. An exit code that main returns is an
+    /// answer, not a failure.
+    pub fn crash(&self) -> Option<String> {
+        let crashed = self.exit == "deadlock" || self.exit.starts_with("panic") || self.exit.starts_with("signal");
+        let mut parts = self.failures.clone();
+        parts.dedup();
+        if crashed {
+            parts.insert(0, self.exit.clone());
+        }
+        return (!parts.is_empty()).then(|| parts.join("; "));
+    }
+
     pub fn failed(&self) -> bool {
         return self.exit != "0" || !self.failures.is_empty();
     }
@@ -110,7 +118,7 @@ impl Outcome {
     pub fn unlike(&self, other: &Self) -> String {
         let mut parts = Vec::new();
         if self.exit != other.exit {
-            parts.push(if self.exit == "deadlock" { "deadlock".into() } else { format!("exit {}", self.exit) });
+            parts.push(if self.exit == "deadlock" || self.exit.contains(' ') { self.exit.clone() } else { format!("exit {}", self.exit) });
         }
         for (mine, theirs) in [(&self.failures, &other.failures), (&self.state, &other.state), (&self.output, &other.output)] {
             parts.extend(minus(mine, theirs));
@@ -143,6 +151,8 @@ pub struct Run {
     pub text: u64,
     pub outcome: Outcome,
     pub stderr: String,
+    /// The mapping that coverage.c describes.
+    pub coverage: Option<Vec<u8>>,
 }
 
 pub struct Program {
@@ -151,7 +161,9 @@ pub struct Program {
     pub input: Input,
     pub timeout: Duration,
     pub turns: u64,
-    pub env: Vec<(String, PathBuf)>,
+    pub coverage: bool,
+    /// Copies of the program that wait for the next run.
+    pub idle: Mutex<Vec<Server>>,
 }
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -162,111 +174,36 @@ impl Program {
     }
 
     pub fn run_with(&self, plan: &Plan, input: &Input) -> Result<Run, String> {
-        let at = self.work.join(format!("run-{}", NEXT.fetch_add(1, Ordering::Relaxed)));
-        let (plan_file, trace_file) = (at.with_extension("plan"), at.with_extension("trace"));
-        let result = self.run_files(plan, input, &plan_file, &trace_file);
-        let _ = std::fs::remove_file(&plan_file);
-        let _ = std::fs::remove_file(&trace_file);
-        return result;
-    }
-
-    fn run_files(&self, plan: &Plan, input: &Input, plan_file: &Path, trace_file: &Path) -> Result<Run, String> {
-        let io = |what: &str, error: std::io::Error| format!("{what}: {error}");
-        std::fs::write(plan_file, plan.directives(self.turns)).map_err(|error| io("schedule plan", error))?;
-        let mut command = Command::new(&self.binary);
-        command.arg("--schedule-plan").arg(plan_file).arg("--schedule-trace").arg(trace_file).arg("--").args(&input.args);
-        command.env_clear().env("ATTO_TEST_GUEST", "1");
-        for (key, value) in &self.env {
-            command.env(key, value);
+        let idle = self.idle.lock().expect("runner").pop();
+        let mut server = match idle {
+            Some(server) => server,
+            None => {
+                let dir = self.work.join(format!("server-{}", NEXT.fetch_add(1, Ordering::Relaxed)));
+                Server::start(&self.binary, &self.input.args, dir, self.coverage)?
+            }
+        };
+        let raw = server.run(plan, self.turns, &input.stdin, self.timeout)?;
+        self.idle.lock().expect("runner").push(server);
+        let raw = raw.ok_or_else(|| format!("the program was still running after {:?} (--timeout)", self.timeout))?;
+        if raw.trace.is_empty() {
+            return Err(format!("the program did not start under control: {}", raw.stderr.trim()));
         }
-        command.stdin(filled_pipe(&input.stdin)?).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = command.spawn().map_err(|error| io("program under test", error))?;
-        let out = child.stdout.take().map(reader);
-        let err = child.stderr.take().map(reader);
-        let limit = Instant::now() + self.timeout;
-        let mut pause = Duration::from_micros(500);
-        let status = loop {
-            if let Some(status) = child.try_wait().map_err(|error| io("wait", error))? {
-                break Some(status);
-            }
-            if Instant::now() >= limit {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-            std::thread::sleep(pause);
-            pause = (pause * 2).min(Duration::from_millis(10));
-        };
-        let text_of = |handle: Option<std::thread::JoinHandle<Vec<u8>>>| {
-            String::from_utf8_lossy(&handle.and_then(|one| one.join().ok()).unwrap_or_default()).into_owned()
-        };
-        let (stdout, stderr) = (text_of(out), text_of(err));
-        let Some(status) = status else {
-            return Err(format!("the program was still running after {:?} (--timeout)", self.timeout));
-        };
-        let text = std::fs::read_to_string(trace_file)
-            .map_err(|_| format!("the program did not start under control: {}", stderr.trim()))?;
-        let trace = Trace::parse(&text)?;
-        let exit = match (status.code(), trace.stopped) {
-            (Some(EXIT_DEADLOCK), Some(Stopped::Deadlock)) => "deadlock".to_owned(),
-            (Some(EXIT_TURNS), Some(Stopped::Turns)) => "turn limit".to_owned(),
-            (Some(code), _) => code.to_string(),
-            (None, _) => signal_name(status),
+        let trace = Trace::parse(&raw.trace)?;
+        let exit = match (raw.exit.as_str(), trace.stopped) {
+            ("97", Some(Stopped::Deadlock)) => "deadlock".to_owned(),
+            ("98", Some(Stopped::Turns)) => "turn limit".to_owned(),
+            // What main reports for a panic, or an error that nothing caught.
+            ("1", _) if raw.stderr.lines().any(|line| line == "source root failed") => "panic in main".to_owned(),
+            (other, _) => other.to_owned(),
         };
         return Ok(Run {
-            outcome: outcome(&trace, exit, &stdout),
-            text: text.bytes().fold(0xcbf2_9ce4_8422_2325, |sum, byte| (sum ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)),
+            outcome: outcome(&trace, exit, &raw.stdout),
+            text: raw.trace.bytes().fold(0xcbf2_9ce4_8422_2325, |sum, byte| (sum ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)),
             trace,
-            stderr,
+            stderr: raw.stderr,
+            coverage: raw.coverage,
         });
     }
-}
-
-#[cfg(unix)]
-fn signal_name(status: std::process::ExitStatus) -> String {
-    use std::os::unix::process::ExitStatusExt;
-    return format!("signal {}", status.signal().unwrap_or(0));
-}
-#[cfg(not(unix))]
-fn signal_name(_: std::process::ExitStatus) -> String {
-    return "signal".into();
-}
-
-fn reader(stream: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
-    return std::thread::spawn(move || {
-        let mut out = Vec::new();
-        let mut stream = stream;
-        let _ = (&mut stream).take(MAX_OUTPUT).read_to_end(&mut out);
-        let _ = std::io::copy(&mut stream, &mut std::io::sink());
-        out
-    });
-}
-
-/// All input is there before the program starts, so when it arrives is not
-/// one more thing that varies.
-fn filled_pipe(data: &[u8]) -> Result<Stdio, String> {
-    if data.is_empty() {
-        return Ok(Stdio::null());
-    }
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::fd::{FromRawFd, OwnedFd};
-        let mut ends = [0i32; 2];
-        // SAFETY: `ends` has room for the two descriptors, which are owned below.
-        if unsafe { libc::pipe(ends.as_mut_ptr()) } != 0 {
-            return Err("pipe failed".into());
-        }
-        let (read, write) = unsafe { (OwnedFd::from_raw_fd(ends[0]), OwnedFd::from_raw_fd(ends[1])) };
-        for fd in ends {
-            unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
-        }
-        unsafe { libc::fcntl(ends[1], libc::F_SETFL, libc::O_NONBLOCK) };
-        std::fs::File::from(write).write_all(data).map_err(|_| "the input is larger than a pipe holds".to_owned())?;
-        return Ok(Stdio::from(read));
-    }
-    #[cfg(not(unix))]
-    return Err("program input needs a Unix host".into());
 }
 
 fn outcome(trace: &Trace, exit: String, stdout: &str) -> Outcome {

@@ -2,11 +2,13 @@
 //! programs, run in chosen orders and with chosen input.
 
 mod explore;
+mod fuzz;
 mod order;
 mod pattern;
 mod report;
 mod run;
-#[cfg(all(test, unix))]
+mod server;
+#[cfg(test)]
 mod tests;
 mod toolchain;
 mod trace;
@@ -34,6 +36,10 @@ struct Options {
     index: bool,
     json: bool,
     allow: Vec<String>,
+    race: bool,
+    fuzz: bool,
+    cases: usize,
+    corpus: Option<PathBuf>,
 }
 
 fn is_source(arg: &OsString) -> bool {
@@ -69,7 +75,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
         files: Vec::new(),
         wanted: Wanted::default(),
         schedule: None,
-        limits: Limits { schedules: 2000, time: Duration::from_secs(30), jobs: (cores / 2).clamp(1, 8), seed: 1 },
+        limits: Limits { schedules: 2000, time: Duration::from_secs(30), jobs: (cores / 2).clamp(1, 8), seed: 1, any_exit: false },
         timeout: Duration::from_secs(20),
         turns: 20000,
         input: Input::default(),
@@ -78,6 +84,10 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
         index: true,
         json: false,
         allow: Vec::new(),
+        race: false,
+        fuzz: false,
+        cases: 1_000_000,
+        corpus: None,
     };
     let mut seen = std::collections::BTreeSet::new();
     let mut at = 0;
@@ -103,6 +113,8 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
         }
         if SWITCHES.contains(&name) && inline.is_none() {
             match name {
+                "--race" => out.race = true,
+                "--fuzz" => out.fuzz = true,
                 "--json" => out.json = true,
                 "--no-index" => out.index = false,
                 _ => {}
@@ -127,10 +139,18 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
             "--timeout" => out.timeout = Duration::from_secs(number(name, &value()?, 600)?),
             "--turns" => out.turns = number(name, &value()?, 1_000_000)?,
             "--seed" => out.limits.seed = value()?.parse().map_err(|_| "invalid --seed")?,
+            "--cases" => out.cases = number(name, &value()?, 1_000_000_000)? as usize,
+            "--corpus" => out.corpus = Some(value()?.into()),
             "--stdin" => out.stdin = Some(value()?.into()),
             "--report" => out.report = Some(value()?.into()),
             _ => return Err(format!("unsupported option for a program under test: {name}")),
         }
+    }
+    if !out.fuzz && (seen.contains("--cases") || seen.contains("--corpus")) {
+        return Err("--cases and --corpus need --fuzz".into());
+    }
+    if out.fuzz && (out.schedule.is_some() || out.stdin.is_some()) {
+        return Err("--fuzz makes the input and the schedule itself; use --race with --stdin and --schedule".into());
     }
     return Ok(out);
 }
@@ -156,6 +176,9 @@ struct Tested {
     digest: String,
     result: Result<Exploration, String>,
     findings: Vec<Explained>,
+    fuzzed: Option<fuzz::Fuzzed>,
+    /// Files with the input of each finding that needs one.
+    inputs: Vec<Option<PathBuf>>,
 }
 
 impl Tested {
@@ -202,13 +225,18 @@ fn command(args: &[OsString]) -> Result<i32, String> {
     }
     let mut tested = Vec::new();
     for (file, program) in options.files.iter().zip(programs) {
-        let one = race(&options, file, program)?;
+        let one = if options.fuzz { fuzzed(&options, file, program)? } else { race(&options, file, program)? };
         if !options.json {
             print!("{}", summary(&options, &tools, &one));
         }
         tested.push(one);
     }
-    let json = document("race", &tools, &tested);
+    let mode = match (options.fuzz, options.race) {
+        (true, true) => "fuzz-race",
+        (true, false) => "fuzz",
+        _ => "race",
+    };
+    let json = document(mode, &tools, &tested);
     if options.json {
         println!("{json}");
     }
@@ -220,8 +248,8 @@ fn command(args: &[OsString]) -> Result<i32, String> {
 fn builds(options: &Options, tools: &Toolchain, work: &Path) -> Vec<Result<Program, String>> {
     let build = |at: usize| -> Result<Program, String> {
         let dir = work.join(at.to_string());
-        let binary = tools.build(&options.files[at], &dir, false)?;
-        let program = Program { binary, work: dir, input: options.input.clone(), timeout: options.timeout, turns: options.turns, env: Vec::new() };
+        let binary = tools.build(&options.files[at], &dir, options.fuzz)?;
+        let program = Program { binary, work: dir, input: options.input.clone(), timeout: options.timeout, turns: options.turns, coverage: options.fuzz && !tools.cranelift(), idle: Default::default() };
         // The first start can be slow, so it is made here, beside the others.
         program.run(&Plan::default())?;
         return Ok(program);
@@ -245,12 +273,113 @@ fn race(options: &Options, file: &Path, program: Result<Program, String>) -> Res
         });
         return Ok(result);
     });
-    return Ok(Tested { file: file.to_owned(), digest: toolchain::digest(&bytes), result, findings });
+    let inputs = findings.iter().map(|_| options.stdin.clone()).collect();
+    return Ok(Tested { file: file.to_owned(), digest: toolchain::digest(&bytes), result, findings, fuzzed: None, inputs });
 }
 
-fn replay_command(options: &Options, tools: &Toolchain, file: &Path, plan: &Plan) -> String {
+fn read_all(dir: &Path) -> Vec<Vec<u8>> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().filter_map(|entry| Some(entry.ok()?.path())).collect();
+    files.sort();
+    return files.iter().take(1024).filter_map(|file| std::fs::read(file).ok()).filter(|data| data.len() <= 4096).collect();
+}
+
+/// Leaves out lines of the input while the same race is still found.
+fn shorter(program: &Program, finding: explore::Finding, input: &Input, limits: Limits) -> Result<(explore::Finding, Input), String> {
+    let limits = Limits { schedules: 200, time: Duration::from_secs(2), ..limits };
+    let started = std::time::Instant::now();
+    let mut best = (finding, input.clone());
+    let mut size = best.1.stdin.split_inclusive(|byte| *byte == b'\n').count();
+    while size > 0 && started.elapsed() < Duration::from_secs(10) {
+        let lines: Vec<&[u8]> = best.1.stdin.split_inclusive(|byte| *byte == b'\n').collect();
+        let mut found = None;
+        for at in (0..lines.len()).step_by(size) {
+            let stdin = [&lines[..at], &lines[(at + size).min(lines.len())..]].concat().concat();
+            let input = Input { args: input.args.clone(), stdin };
+            let explored = explore::explore_with(program, &input, limits)?;
+            found = explored.findings.into_iter().find(|one| one.key == best.0.key).map(|one| (one, input));
+            if found.is_some() {
+                break;
+            }
+        }
+        match found {
+            Some(found) => best = found,
+            None => size /= 2,
+        }
+        size = size.min(best.1.stdin.split_inclusive(|byte| *byte == b'\n').count());
+    }
+    return Ok(best);
+}
+
+/// Looks for a failing input. With --race it then explores the orders of the
+/// most different inputs, half of the budget each.
+fn fuzzed(options: &Options, file: &Path, program: Result<Program, String>) -> Result<Tested, String> {
+    let bytes = std::fs::read(file).map_err(|error| format!("{}: {error}", file.display()))?;
+    let source = String::from_utf8_lossy(&bytes).into_owned();
+    let stem = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let kept = options.root.join(".atto/test/corpus").join(&stem);
+    let mut fuzzed = None;
+    let mut findings = Vec::new();
+    let result = program.and_then(|program| {
+        let share = if options.race { options.limits.time / 2 } else { options.limits.time };
+        let mut seeds = options.corpus.as_deref().map(read_all).unwrap_or_default();
+        seeds.extend(read_all(&kept));
+        let limits = fuzz::Limits { cases: options.cases, time: share, jobs: options.limits.jobs, seed: options.limits.seed, orders: options.race };
+        let found = fuzz::fuzz(&program, &source, seeds, limits)?;
+        let mut all = Exploration { exhaustive: false, runs: found.cases, ..Exploration::default() };
+        let mut inputs: Vec<Vec<u8>> = found.failure.iter().map(|failure| failure.input.clone()).collect();
+        if options.race && inputs.is_empty() {
+            inputs = found.corpus.iter().take(16).cloned().collect();
+        }
+        let started = std::time::Instant::now();
+        let total = inputs.len() as u32;
+        for (at, stdin) in inputs.into_iter().enumerate() {
+            let left = share.saturating_sub(started.elapsed()) / (total - at as u32);
+            let input = Input { args: options.input.args.clone(), stdin };
+            let one = Program {
+                binary: program.binary.clone(),
+                work: program.work.join(format!("input-{at}")),
+                input: input.clone(),
+                timeout: program.timeout,
+                turns: program.turns,
+                coverage: false,
+                idle: Default::default(),
+            };
+            // Without --race the default order is enough to show the failure.
+            let schedules = if options.race { options.limits.schedules } else { 1 };
+            let limits = Limits { schedules, time: left.max(Duration::from_secs(1)), any_exit: true, ..options.limits };
+            let explored = explore::explore(&one, limits)?;
+            all.runs += explored.runs;
+            all.orders += explored.orders;
+            all.seen.extend(explored.seen);
+            all.limits.extend(explored.limits);
+            for finding in explored.findings {
+                if findings.iter().all(|old: &Explained| old.finding.key != finding.key) {
+                    let (finding, input) = shorter(&one, finding, &input, limits)?;
+                    findings.push(report::explain(&one, &source, &input, finding, &options.allow));
+                }
+            }
+        }
+        all.elapsed = found.elapsed + started.elapsed();
+        fuzzed = Some(found);
+        return Ok(all);
+    });
+    let mut inputs = Vec::new();
+    for finding in &findings {
+        let dir = options.root.join(".atto/test/failures");
+        let name = dir.join(format!("{stem}-{}.input", &toolchain::digest(&finding.input.stdin)[..12]));
+        std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&name, &finding.input.stdin)).map_err(|error| format!("{}: {error}", name.display()))?;
+        inputs.push(Some(name));
+    }
+    for input in fuzzed.iter().flat_map(|found| found.corpus.iter().take(256)) {
+        let name = kept.join(&toolchain::digest(input)[..16]);
+        std::fs::create_dir_all(&kept).and_then(|()| std::fs::write(&name, input)).map_err(|error| format!("{}: {error}", name.display()))?;
+    }
+    return Ok(Tested { file: file.to_owned(), digest: toolchain::digest(&bytes), result, findings, fuzzed, inputs });
+}
+
+fn replay_command(options: &Options, tools: &Toolchain, file: &Path, plan: &Plan, stdin: Option<&PathBuf>) -> String {
     let mut out = format!("atto test --race {} --compiler {} --schedule {plan}", file.display(), tools.compiler.display());
-    if let Some(stdin) = &options.stdin {
+    if let Some(stdin) = stdin {
         out += &format!(" --stdin {}", stdin.display());
     }
     if !options.input.args.is_empty() {
@@ -262,11 +391,21 @@ fn replay_command(options: &Options, tools: &Toolchain, file: &Path, plan: &Plan
 fn summary(options: &Options, tools: &Toolchain, one: &Tested) -> String {
     let file = one.file.display().to_string();
     let mut out = String::new();
-    for finding in &one.findings {
-        out += &report::text(&file, finding, &replay_command(options, tools, &one.file, &finding.finding.plan));
+    for (finding, input) in one.findings.iter().zip(&one.inputs) {
+        out += &report::text(&file, finding, &replay_command(options, tools, &one.file, &finding.finding.plan, input.as_ref()));
     }
     match &one.result {
         Err(error) => out += &format!("INCONCLUSIVE {file}: {error}\n"),
+        Ok(result) if one.fuzzed.is_some() => {
+            let word = if one.code() == 0 { "ok  " } else { "FAIL" };
+            let found = one.fuzzed.as_ref().expect("checked");
+            let edges = found.edges.map_or("no edge coverage with this compiler".into(), |edges| format!("{edges} edges"));
+            out += &format!("{word} {file}: {} inputs, {} kept, {edges}, {:.1}s", found.cases, found.corpus.len(), result.elapsed.as_secs_f64());
+            if options.race {
+                out += &format!(", {} orders of the {} richest", result.orders, found.corpus.len().min(16));
+            }
+            out += "\n";
+        }
         Ok(result) => {
             let word = if one.code() == 0 { "ok  " } else { "FAIL" };
             let scope = if result.exhaustive { "every order that can matter".to_owned() } else { format!("{} different orders", result.orders) };
