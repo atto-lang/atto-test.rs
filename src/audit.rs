@@ -119,10 +119,13 @@ fn safe_path(root: &Path, name: &str) -> Result<PathBuf, String> {
         || path
             .components()
             .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
-        || path.extension().is_none_or(|x| x != "ores")
+        || !matches!(
+            path.extension().and_then(|x| x.to_str()),
+            Some("atto" | "ores")
+        )
     {
         return Err(format!(
-            "invalid project-relative Oreslang audit source {name}"
+            "invalid project-relative AttoLang audit source {name}"
         ));
     }
     let mut result = root.to_owned();
@@ -173,7 +176,7 @@ fn discover(root: &Path, explicit: &[String]) -> Result<Vec<String>, String> {
             64,
         )?;
         if sources.is_empty() {
-            return Err("no Oreslang audit sources found (inconclusive)".into());
+            return Err("no AttoLang audit sources found (inconclusive)".into());
         }
         return Ok(sources);
     }
@@ -214,7 +217,7 @@ fn discover(root: &Path, explicit: &[String]) -> Result<Vec<String>, String> {
                 }
                 if ty.is_dir() {
                     pending.push((entry.path(), depth + 1));
-                } else if ty.is_file() && name.ends_with(".ores") {
+                } else if ty.is_file() && (name.ends_with(".atto") || name.ends_with(".ores")) {
                     result.push(
                         entry
                             .path()
@@ -232,7 +235,7 @@ fn discover(root: &Path, explicit: &[String]) -> Result<Vec<String>, String> {
         }
         result.sort();
         if result.is_empty() {
-            return Err("no Oreslang audit sources found (inconclusive)".into());
+            return Err("no AttoLang audit sources found (inconclusive)".into());
         }
         Ok(result)
     }
