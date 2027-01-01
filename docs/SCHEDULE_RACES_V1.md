@@ -157,4 +157,4 @@ atto-index.rs.
   the end. A lost update of an array is therefore reported as `order`.
 - The number of orders grows quickly with the number of independent senders and
   sleeps. Then the budget ends first, and the report says so.
-- Tested on macOS on arm64 so far.
+- Tested on macOS and Linux, both on arm64. It needs clang 15 or newer.
