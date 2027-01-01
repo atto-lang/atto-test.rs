@@ -237,7 +237,9 @@ fn outcome(trace: &Trace, exit: String, stdout: &str) -> Outcome {
                 .iter()
                 .enumerate()
                 .filter_map(|(at, value)| {
-                    let field = trace.field(*actor, at)?;
+                    let Some(field) = trace.field(*actor, at) else {
+                        return Some(format!("field {at} = {}", show("", *value)));
+                    };
                     // Which number an actor got depends on the order.
                     let plain = !field.ty.contains("Ref<");
                     plain.then(|| format!("{} = {}", field.name, show(&field.ty, *value)))

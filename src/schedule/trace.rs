@@ -37,8 +37,19 @@ pub enum Event {
     Stop { frame: i64, actor: i64 },
     Read { frame: i64, field: usize, value: i64 },
     Write { frame: i64, field: usize, value: i64 },
+    /// What a turn did to elements `first` to `last` of an array in state, or
+    /// to its length, which is element -1.
+    Elements { frame: i64, field: usize, access: Access, first: i64, last: i64 },
     Channel { frame: i64, write: bool, channel: i64 },
     Opaque,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    Read,
+    Change,
+    /// A write that left the same value.
+    Keep,
 }
 
 impl Event {
@@ -56,6 +67,7 @@ impl Event {
             | Self::Stop { frame, .. }
             | Self::Read { frame, .. }
             | Self::Write { frame, .. }
+            | Self::Elements { frame, .. }
             | Self::Channel { frame, .. } => Some(*frame),
             Self::TaskEnd { task } => Some(*task),
             _ => None,
@@ -149,6 +161,7 @@ impl Trace {
             match what {
                 "state" => about.fields = fields(text),
                 "mailbox" => about.mailbox = Some(text.parse().ok()?),
+                "cells" => about.fields = cells(&about.fields, text)?,
                 _ => {}
             }
             return Some(());
@@ -194,7 +207,7 @@ impl Trace {
         let event = match tag {
             "A" => {
                 let actor = word(0)?;
-                let info = Actor { ty: words.get(3)?.parse().ok()?, lane: word(1)?, serial: word(4)? != 0 };
+                let info = Actor { ty: words.get(3)?.parse().ok()?, lane: word(1)?, serial: word(4)? & 1 != 0 };
                 self.actors.insert(actor, info);
                 Event::Spawn { frame: word(2)?, actor }
             }
@@ -226,6 +239,16 @@ impl Trace {
             "O" => Event::Stop { frame: word(0)?, actor: word(1)? },
             "R" => Event::Read { frame: word(0)?, field: index(1)?, value: word(2)? },
             "W" => Event::Write { frame: word(0)?, field: index(1)?, value: word(2)? },
+            "r" | "w" | "v" => {
+                let access = match tag {
+                    "r" => Access::Read,
+                    "w" => Access::Change,
+                    _ => Access::Keep,
+                };
+                let (first, last) = (word(2)?, word(3)?);
+                (-1 <= first && first <= last).then_some(())?;
+                Event::Elements { frame: word(0)?, field: index(1)?, access, first, last }
+            }
             "Q" => Event::Channel { frame: word(0)?, write: *words.get(1)? == "w", channel: word(2)? },
             "M" => {
                 self.opaque = true;
@@ -275,6 +298,23 @@ impl Trace {
     }
 }
 
+/// One entry for each number that the trace uses for a field. An inverted array
+/// takes one for every column, and an enum with values one for every part.
+fn cells(fields: &[Field], counts: &str) -> Option<Vec<Field>> {
+    let counts: Vec<usize> = counts.split_whitespace().map(|count| count.parse().ok()).collect::<Option<_>>()?;
+    (counts.len() == fields.len()).then_some(())?;
+    let mut out = Vec::new();
+    for (field, count) in fields.iter().zip(counts) {
+        let ty = match count {
+            _ if field.ty.starts_with("class $InvertedArray.") => "[item]",
+            1 => &field.ty,
+            _ => "part",
+        };
+        out.extend(std::iter::repeat_n(Field { name: field.name.clone(), ty: ty.to_owned() }, count));
+    }
+    return Some(out);
+}
+
 /// `let balance:int;let target:ActorRef<Account>;`. Types may contain `;`
 /// inside braces.
 fn fields(text: &str) -> Vec<Field> {
@@ -320,10 +360,21 @@ mod tests {
     }
 
     #[test]
+    fn a_field_can_take_several_numbers() {
+        let text = "atto-schedule 1\nN 0 A\nn 0 state let rows:class $InvertedArray.Row{val $a:[int];val $b:[int];};let to:ActorRef<B>;let last:int;\n";
+        let trace = Trace::parse(&format!("{text}n 0 cells 2 1 1\nD 0 m 0\nA 1 1 0 0 0\n")).unwrap();
+        let names: Vec<&str> = (0..5).filter_map(|at| trace.field(1, at)).map(|field| field.name.as_str()).collect();
+        assert_eq!(names, ["rows", "rows", "to", "last"]);
+        assert!(Trace::parse(&format!("{text}n 0 cells 2 1\n")).is_err());
+    }
+
+    #[test]
     fn refuses_what_it_does_not_know() {
         assert!(Trace::parse("atto-schedule 2\n").is_err());
         assert!(Trace::parse("atto-schedule 1\nD 0 m 0\nY 1\n").is_err());
         assert!(Trace::parse("atto-schedule 1\nR 9 0 100\n").is_err(), "an event before the first turn");
         assert!(Trace::parse("atto-schedule 1\nD 0 m 0\nR 9 x 100\n").is_err());
+        assert!(Trace::parse("atto-schedule 1\nD 0 m 0\nr 9 0 3 4\n").is_ok());
+        assert!(Trace::parse("atto-schedule 1\nD 0 m 0\nr 9 0 4 3\n").is_err());
     }
 }

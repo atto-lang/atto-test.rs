@@ -7,6 +7,10 @@ use std::process::Command;
 const SCRIPT: &str = "scripts/build-native-source-cli.sh";
 const RUNTIME: &str = "src/main/cpp/oreslang/runtime";
 const COVERAGE: &str = include_str!("coverage.c");
+/// What a program with an array in the state of an actor calls.
+const STATE_ARRAYS: &[u8] = b"ores_source_mail_state_arrays";
+/// ATTO_SCHEDULE_CONTROL: the trace also names elements of arrays.
+const CONTROL: &str = "2";
 
 #[derive(Clone, Debug)]
 pub struct Toolchain {
@@ -62,8 +66,9 @@ impl Toolchain {
             "no runtime found: pass --runtime DIR (a checkout of atto-source.llvm), or set ATTO_RUNTIME_DIR or [toolchain].runtime",
         )?;
         let runtime = runtime.canonicalize().map_err(|error| format!("{}: {error}", runtime.display()))?;
-        if !runtime.join(RUNTIME).join("AttoScheduleControlV1.h").is_file() {
-            return Err(format!("{} has no schedule control (AttoScheduleControlV1.h); use a newer atto-source.llvm", runtime.display()));
+        let control = std::fs::read_to_string(runtime.join(RUNTIME).join("AttoScheduleControlV1.h")).unwrap_or_default();
+        if !control.contains("atto_schedule_on_access") {
+            return Err(format!("{} has no schedule control that shows arrays (AttoScheduleControlV1.h); use a newer atto-source.llvm", runtime.display()));
         }
         // The runtime takes most of the build, so its objects are shared by
         // every project, one directory for each state of its sources.
@@ -87,22 +92,35 @@ impl Toolchain {
     }
 
     /// Links `source` in `dir` and returns the program. With `coverage` the
-    /// program reports the edges and comparisons that a run reaches.
-    pub fn build(&self, source: &Path, dir: &Path, coverage: bool) -> Result<PathBuf, String> {
+    /// program reports the edges and comparisons that a run reaches. With
+    /// `arrays` it reports the elements of arrays in state that it uses, if
+    /// there are any.
+    pub fn build(&self, source: &Path, dir: &Path, coverage: bool, arrays: bool) -> Result<PathBuf, String> {
         std::fs::create_dir_all(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
         let mut object = dir.join("guest.o");
+        let has_arrays = |code: &[u8]| arrays && code.windows(STATE_ARRAYS.len()).any(|at| at == STATE_ARRAYS);
         if self.cranelift() {
-            let mut command = Command::new(&self.compiler);
-            command.arg(if coverage { "emit-fuzz-nominal-object-v1" } else { "emit-hosted-nominal-object-v1" }).arg(source);
-            let bytes = run("the compiler", &mut command).map_err(|error| if coverage && error.contains("usage:") { "--fuzz needs a newer orescranelift (emit-fuzz-nominal-object-v1)".into() } else { error })?;
+            let emit = |mode: &str| run("the compiler", Command::new(&self.compiler).arg(mode).arg(source));
+            let plain = if coverage { "emit-fuzz-nominal-object-v1" } else { "emit-hosted-nominal-object-v1" };
+            let mut bytes = emit(plain).map_err(|error| if coverage && error.contains("usage:") { "--fuzz needs a newer orescranelift (emit-fuzz-nominal-object-v1)".into() } else { error })?;
+            if has_arrays(&bytes) {
+                // Without these calls a lost update of an array could pass.
+                let hooked = emit(if coverage { "emit-fuzz-race-nominal-object-v1" } else { "emit-race-nominal-object-v1" });
+                bytes = hooked.map_err(|error| if error.contains("usage:") { "an actor keeps an array in its state, and --race needs a newer orescranelift to see its elements (emit-race-nominal-object-v1)".into() } else { error })?;
+            }
             std::fs::write(&object, bytes).map_err(|error| error.to_string())?;
         } else {
             let ir = dir.join("guest.ll");
             run("the compiler", Command::new(&self.compiler).arg("--emit-nominal-llvm-v1").arg(source).arg("-o").arg(&ir))?;
+            let found = has_arrays(&std::fs::read(&ir).map_err(|error| error.to_string())?);
             let mut command = Command::new(&self.clang);
             command.args(["-Wno-override-module", "-O1", "-c"]).arg(&ir).arg("-o").arg(&object);
-            if coverage {
-                command.arg("-fsanitize-coverage=edge,trace-pc-guard,trace-cmp");
+            match (coverage, found) {
+                (true, true) => _ = command.arg("-fsanitize-coverage=edge,trace-pc-guard,trace-cmp,trace-loads,trace-stores"),
+                (true, false) => _ = command.arg("-fsanitize-coverage=edge,trace-pc-guard,trace-cmp"),
+                // Clang ignores these two without a place to put them.
+                (false, true) => _ = command.arg("-fsanitize-coverage=func,trace-loads,trace-stores"),
+                (false, false) => {}
             }
             run("clang", &mut command)?;
         }
@@ -121,7 +139,7 @@ impl Toolchain {
         // macOS checks a new program for seconds when it first starts, so an
         // unchanged one is kept.
         let bytes = std::fs::read(&object).map_err(|error| error.to_string())?;
-        let key = digest(format!("{} {}", self.objects.display(), digest(&bytes)).as_bytes());
+        let key = digest(format!("{CONTROL} {} {}", self.objects.display(), digest(&bytes)).as_bytes());
         let kept = self.programs.join(&key[..24]);
         if kept.is_file() {
             let _ = std::fs::File::open(&kept).and_then(|file| file.set_modified(std::time::SystemTime::now()));
@@ -129,7 +147,7 @@ impl Toolchain {
         }
         let mut link = Command::new("bash");
         link.arg(self.runtime.join(SCRIPT)).arg(&object).arg(dir);
-        link.env("ATTO_SCHEDULE_CONTROL", "1").env("ATTO_RUNTIME_OBJECTS", &self.objects).env("SANITIZE", "0");
+        link.env("ATTO_SCHEDULE_CONTROL", CONTROL).env("ATTO_RUNTIME_OBJECTS", &self.objects).env("SANITIZE", "0");
         link.env_remove("ATTO_ACTOR_UPGRADE");
         run("the runtime build", &mut link)?;
         return self.keep(&dir.join("native-cli"), &kept).map_err(|error| format!("{}: {error}", kept.display()));

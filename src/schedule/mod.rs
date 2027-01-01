@@ -250,7 +250,7 @@ fn command(args: &[OsString]) -> Result<i32, String> {
 fn builds(options: &Options, tools: &Toolchain, work: &Path) -> Vec<Result<Program, String>> {
     let build = |at: usize| -> Result<Program, String> {
         let dir = work.join(at.to_string());
-        let binary = tools.build(&options.files[at], &dir, options.fuzz)?;
+        let binary = tools.build(&options.files[at], &dir, options.fuzz, options.race)?;
         let program = Program { binary, work: dir, input: options.input.clone(), timeout: options.timeout, turns: options.turns, coverage: options.fuzz, idle: Default::default() };
         // The first start can be slow, so it is made here, beside the others.
         program.run(&Plan::default())?;

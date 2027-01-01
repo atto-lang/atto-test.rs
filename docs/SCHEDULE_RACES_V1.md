@@ -76,6 +76,11 @@ runtime source, which is a checkout of atto-source.llvm.
 | compiler | `--compiler PATH` | `ATTO_COMPILER` | `[toolchain] compiler` |
 | runtime | `--runtime DIR` | `ATTO_RUNTIME_DIR` | `[toolchain] runtime` |
 
+The runtime has to know `ATTO_SCHEDULE_CONTROL=2`. For a program with an array in
+the state of an actor, `orescranelift` also needs `emit-race-nominal-object-v1`.
+Older ones are refused: they cannot show which elements a receive read, and a
+lost update could pass.
+
 The runtime is built for tests once for each version of it and kept in
 `~/.cache/atto-test`. That first build takes a minute or more.
 
@@ -152,8 +157,8 @@ atto-index.rs.
 - "Every order that can matter" rests on one table of which operations depend on
   each other (`Touch` in `src/schedule/cover.rs`). It errs towards more runs. It
   was checked against random orders of random programs, not proved.
-- Reads of an array in actor state are not seen, only writes and the contents at
-  the end. A lost update of an array is therefore reported as `order`.
+- A lost update is reported even if every order has it. A decision on an old value
+  is reported only if some order has another result.
 - The number of orders grows quickly with the number of independent senders and
   sleeps. Then the budget ends first, and the report says so.
 - Tested on macOS and Linux, both on arm64. It needs clang 15 or newer.
