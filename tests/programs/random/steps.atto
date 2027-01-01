@@ -22,6 +22,13 @@ define actor Leaf as
       val int now = self.handle_state(critical-read |s| -> s.x);
       self.handle_state(critical-write |s| -> { s.y = now + 100; });
     fi
+    if code == 6 do
+      val int old = self.handle_state(critical-read |s| -> s.x);
+      await process.sleep_async(0);
+      self.handle_state(critical-write |s| -> { s.x = old + 3; });
+      await process.sleep_async(4);
+      self.handle_state(critical-write |s| -> { s.y = old; });
+    fi
   }
 end
 define actor Mid as
@@ -56,6 +63,10 @@ define actor Mid as
       await process.sleep_async(3);
       leaf.send(1);
     fi
+    if code == 9 do
+      await process.sleep_async(0);
+      leaf.send(6);
+    fi
   }
 end
 pub susp fnc main(): int {
@@ -73,6 +84,7 @@ pub susp fnc main(): int {
     if text eq "l3" do leaf.send(3); fi
     if text eq "l4" do leaf.send(4); fi
     if text eq "l5" do leaf.send(5); fi
+    if text eq "l6" do leaf.send(6); fi
     if text eq "a1" do a.send(1); fi
     if text eq "a2" do a.send(2); fi
     if text eq "a3" do a.send(3); fi
@@ -81,6 +93,7 @@ pub susp fnc main(): int {
     if text eq "a6" do a.send(6); fi
     if text eq "a7" do a.send(7); fi
     if text eq "a8" do a.send(8); fi
+    if text eq "a9" do a.send(9); fi
     if text eq "b1" do b.send(1); fi
     if text eq "b2" do b.send(2); fi
     if text eq "b3" do b.send(3); fi
@@ -89,6 +102,7 @@ pub susp fnc main(): int {
     if text eq "b6" do b.send(6); fi
     if text eq "b7" do b.send(7); fi
     if text eq "b8" do b.send(8); fi
+    if text eq "b9" do b.send(9); fi
   }
   return 0;
 }

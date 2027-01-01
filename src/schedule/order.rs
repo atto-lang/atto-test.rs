@@ -278,6 +278,9 @@ impl<'a> Order<'a> {
                     if let Some(time) = fired.remove(&frame) {
                         self.woken.entry(time).or_default().push(t);
                     }
+                    // It can also go on without the clock: a sleep for no time
+                    // at all, or the cleanup of a receive whose actor stops.
+                    asleep.remove(&frame);
                 }
                 match *event {
                     Event::Deliver { actor, seq } => {
@@ -676,5 +679,25 @@ mod tests {
         };
         assert_eq!(full(TIGHT), [(2, 3)]);
         assert!(full(&TIGHT.replace("mailbox 3", "mailbox 4")).is_empty());
+    }
+
+    /// Turn 0 creates the actor, a receive sleeps until 100, and the clock
+    /// gets there in the turn before the last. The receive goes on in the last
+    /// turn, after `between`.
+    fn woken(between: &str) -> Vec<(usize, Vec<usize>)> {
+        let text = format!(
+            "atto-schedule 1\nN 0 A\nn 0 state let x:int;\nD 0 m 0\nA 1 1 0 0 0\nL 0 1\nP 1 0\n\
+             D 1 m 1\nB 9 1 1 0 0\nK 9 {WAIT_SLEEP} 100\n{between}D -1 T -1\nC 100\nD 1 w 1\nW 9 0 5\nE 9 1\n"
+        );
+        return Order::new(&Trace::parse(&text).unwrap()).unwrap().woken.into_iter().collect();
+    }
+
+    #[test]
+    fn only_a_receive_that_still_sleeps_is_woken_by_the_clock() {
+        assert_eq!(woken(""), [(2, vec![3])]);
+        // It went on before, because its actor stops or the sleep was for no
+        // time at all, and waits for something else when the clock moves.
+        assert_eq!(woken(&format!("D 1 w 1\nR 9 0 1\nK 9 {WAIT_TASK} 7\n")), []);
+        assert_eq!(woken(&format!("D 1 w 1\nR 9 0 1\nK 9 {WAIT_SLEEP} 400\n")), []);
     }
 }

@@ -12,11 +12,12 @@ use std::time::Duration;
 
 const LIMITS: Limits = Limits { schedules: 20_000, time: Duration::from_secs(60), jobs: 4, seed: 1, any_exit: false };
 
-const PROGRAMS: [(&str, Option<(Class, &str)>); 22] = [
+const PROGRAMS: [(&str, Option<(Class, &str)>); 23] = [
     ("racy/after-columns", Some((Class::Order, "Log.last"))),
     ("racy/array-order", Some((Class::Order, "Log.lines"))),
     ("safe/array-order", None),
     ("racy/deadlock", Some((Class::Deadlock, "waits for a value in channel"))),
+    ("racy/isolated", Some((Class::LostUpdate, "Account.balance"))),
     ("racy/last-writer", Some((Class::Order, "Cell.value"))),
     ("racy/lost-update", Some((Class::LostUpdate, "Account.balance"))),
     ("racy/lost-update-array", Some((Class::LostUpdate, "Stock.counts"))),
@@ -180,6 +181,8 @@ fn elements_of_an_array_are_seen_like_fields() {
         ("s.x = before + 10;", "s.xy.set(0, before + 10);"),
         ("s.y = seen;", "s.xy.set(1, seen);"),
         ("s.y = now + 100;", "s.xy.set(1, now + 100);"),
+        ("s.x = old + 3;", "s.xy.set(0, old + 3);"),
+        ("s.y = old;", "s.xy.set(1, old);"),
         ("s.z = before + 1;", "s.zs.set(0, before + 1);"),
         ("-> s.x)", "-> s.xy[0])"),
         ("-> s.z)", "-> s.zs[0])"),
@@ -204,7 +207,7 @@ fn elements_of_an_array_are_seen_like_fields() {
     let cases: Vec<u64> = (1..=400).collect();
     let found = parallel(4, &cases, |seed| {
         let pick = |at: u64, n: u64| super::order::hash(&[*seed, at]) % n;
-        let line = |at| format!("{}{}\n", ["l", "a", "b"][pick(at, 3) as usize], 1 + pick(at + 100, if pick(at, 3) == 0 { 5 } else { 8 }));
+        let line = |at| format!("{}{}\n", ["l", "a", "b"][pick(at, 3) as usize], 1 + pick(at + 100, if pick(at, 3) == 0 { 6 } else { 9 }));
         let input = Input { args: Vec::new(), stdin: (0..3 + pick(0, 4)).map(|at| line(at + 1)).collect::<String>().into_bytes() };
         let plan = Plan { picks: Vec::new(), seed: Some(*seed) };
         let one = of(&plain, &plan, &input);
@@ -236,9 +239,9 @@ fn random_programs_have_no_results_that_the_exploration_misses() {
         }
         let pick = |at: u64, n: u64| super::order::hash(&[seed, at]) % n;
         let lines = (0..2 + pick(0, 3)).map(|at| match pick(at * 2 + 1, 11) {
-            0..=2 => format!("l{}\n", 1 + pick(at * 2 + 2, 5)),
-            3..=6 => format!("a{}\n", 1 + pick(at * 2 + 2, 8)),
-            _ => format!("b{}\n", 1 + pick(at * 2 + 2, 8)),
+            0..=2 => format!("l{}\n", 1 + pick(at * 2 + 2, 6)),
+            3..=6 => format!("a{}\n", 1 + pick(at * 2 + 2, 9)),
+            _ => format!("b{}\n", 1 + pick(at * 2 + 2, 9)),
         });
         let input = Input { args: Vec::new(), stdin: lines.collect::<String>().into_bytes() };
         let limits = Limits { schedules: 20_000, time: Duration::from_secs(15), ..LIMITS };

@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const SCRIPT: &str = "scripts/build-native-source-cli.sh";
 const RUNTIME: &str = "src/main/cpp/oreslang/runtime";
@@ -155,6 +156,8 @@ impl Toolchain {
 
     fn keep(&self, program: &Path, kept: &Path) -> std::io::Result<PathBuf> {
         const MOST: usize = 128;
+        // Two threads may build the same program at once.
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
         std::fs::create_dir_all(&self.programs)?;
         let mut old: Vec<_> = std::fs::read_dir(&self.programs)?
             .filter_map(|entry| entry.ok().and_then(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path()))))
@@ -163,7 +166,7 @@ impl Toolchain {
         for (_, path) in old.iter().rev().skip(MOST) {
             let _ = std::fs::remove_file(path);
         }
-        let new = kept.with_extension(std::process::id().to_string());
+        let new = kept.with_extension(format!("{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         std::fs::copy(program, &new)?;
         std::fs::rename(&new, kept)?;
         return Ok(kept.to_owned());
@@ -183,4 +186,30 @@ fn run(what: &str, command: &mut Command) -> Result<Vec<u8>, String> {
     let text = String::from_utf8_lossy(&out.stderr);
     let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).take(6).collect();
     return Err(format!("{what} failed ({}): {}", out.status, lines.join("\n  ")));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn threads_can_keep_the_same_program_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("native-cli");
+        std::fs::write(&program, vec![7; 1 << 16]).unwrap();
+        let tools = Toolchain {
+            compiler: PathBuf::new(),
+            runtime: PathBuf::new(),
+            clang: String::new(),
+            objects: PathBuf::new(),
+            programs: dir.path().join("programs"),
+        };
+        let kept = tools.programs.join("one");
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| (0..20).for_each(|_| assert_eq!(tools.keep(&program, &kept).unwrap(), kept)));
+            }
+        });
+        assert_eq!(std::fs::read_dir(&tools.programs).unwrap().count(), 1, "nothing else is left");
+    }
 }
