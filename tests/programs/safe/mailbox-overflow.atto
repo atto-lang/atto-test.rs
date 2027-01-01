@@ -1,0 +1,29 @@
+// Both bursts fit in the mailbox of 512 messages, whoever goes first.
+define actor Sink as
+  receive(ActorMail<int> mail): void {
+    return;
+  }
+end
+define actor Producer as
+  let ActorRef<Sink> target;
+  init(ActorRef<Sink> target): void using state.write {
+    self.handle_state(critical-write |s| -> { s.target = target; });
+  }
+  receive(ActorMail<int> mail): void using state.read {
+    val target = self.handle_state(critical-read |s| -> s.target);
+    let int sent = 0;
+    loop {
+      if (sent == mail.value) { break; }
+      target.send(sent);
+      sent = sent + 1;
+    }
+  }
+end
+pub fnc main(): int {
+  val sink = spawn Sink();
+  val one = spawn Producer(sink);
+  val two = spawn Producer(sink);
+  one.send(200);
+  two.send(200);
+  return 0;
+}

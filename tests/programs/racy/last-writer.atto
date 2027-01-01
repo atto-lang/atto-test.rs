@@ -1,0 +1,25 @@
+// Order race without a crash: the stored value depends on who was first.
+define actor Cell as
+  let int value = 0;
+  receive(ActorMail<int> mail): void using state.write {
+    self.handle_state(critical-write |s| -> { s.value = mail.value; });
+  }
+end
+define actor Writer as
+  let ActorRef<Cell> target;
+  init(ActorRef<Cell> target): void using state.write {
+    self.handle_state(critical-write |s| -> { s.target = target; });
+  }
+  receive(ActorMail<int> mail): void using state.read {
+    val target = self.handle_state(critical-read |s| -> s.target);
+    target.send(mail.value);
+  }
+end
+pub fnc main(): int {
+  val cell = spawn Cell();
+  val one = spawn Writer(cell);
+  val two = spawn Writer(cell);
+  one.send(1);
+  two.send(2);
+  return 0;
+}

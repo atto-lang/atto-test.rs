@@ -1,0 +1,43 @@
+// Order race. Loader and Client run at the same time, and the program only
+// works when Loader's message reaches Cache first. It normally does.
+define enum Ask { Load { value: int }, Use, }
+define actor Cache as
+  let int value = 0;
+  receive(ActorMail<Ask> mail): void using state.read, state.write {
+    do match mail.value over
+      on Load { value } -> { self.handle_state(critical-write |s| -> { s.value = value; }); }
+      on Use -> {
+        val int value = self.handle_state(critical-read |s| -> s.value);
+        if value eq 0 do panic! new Error("used before it was loaded"); fi
+      }
+    end
+  }
+end
+define actor Loader as
+  let ActorRef<Cache> target;
+  init(ActorRef<Cache> target): void using state.write {
+    self.handle_state(critical-write |s| -> { s.target = target; });
+  }
+  receive(ActorMail<int> mail): void using state.read {
+    val target = self.handle_state(critical-read |s| -> s.target);
+    target.send(Ask.Load { value: 7 });
+  }
+end
+define actor Client as
+  let ActorRef<Cache> target;
+  init(ActorRef<Cache> target): void using state.write {
+    self.handle_state(critical-write |s| -> { s.target = target; });
+  }
+  receive(ActorMail<int> mail): void using state.read {
+    val target = self.handle_state(critical-read |s| -> s.target);
+    target.send(Ask.Use);
+  }
+end
+pub fnc main(): int {
+  val cache = spawn Cache();
+  val loader = spawn Loader(cache);
+  val client = spawn Client(cache);
+  loader.send(1);
+  client.send(1);
+  return 0;
+}

@@ -1,0 +1,35 @@
+// Shutdown race. Closer may stop Sink before Producer's message arrives.
+define actor Sink as
+  let int got = 0;
+  receive(ActorMail<int> mail): void using state.write {
+    self.handle_state(critical-write |s| -> { s.got = s.got + mail.value; });
+  }
+end
+define actor Producer as
+  let ActorRef<Sink> target;
+  init(ActorRef<Sink> target): void using state.write {
+    self.handle_state(critical-write |s| -> { s.target = target; });
+  }
+  receive(ActorMail<int> mail): void using state.read {
+    val target = self.handle_state(critical-read |s| -> s.target);
+    target.send(1);
+  }
+end
+define actor Closer as
+  let ActorRef<Sink> target;
+  init(ActorRef<Sink> target): void using state.write {
+    self.handle_state(critical-write |s| -> { s.target = target; });
+  }
+  receive(ActorMail<int> mail): void using state.read {
+    val target = self.handle_state(critical-read |s| -> s.target);
+    stop! target;
+  }
+end
+pub fnc main(): int {
+  val sink = spawn Sink();
+  val producer = spawn Producer(sink);
+  val closer = spawn Closer(sink);
+  producer.send(1);
+  closer.send(1);
+  return 0;
+}

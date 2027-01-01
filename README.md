@@ -4,6 +4,8 @@
 
 Command-line testing tools and execution harnesses for AttoLang programs.
 
+`atto test --race FILE.atto` finds races by running a compiled program in every order that can matter, and `atto test --fuzz FILE.atto` searches for inputs that break it. See [docs/SCHEDULE_RACES_V1.md](docs/SCHEDULE_RACES_V1.md).
+
 ## Naming migration and language authority
 
 This repository is maintained at [atto-lang/atto-test.rs](https://github.com/atto-lang/atto-test.rs); use `https://github.com/atto-lang/atto-test.rs.git` for Git remotes and canonical `.atto` source examples. The normative language contract is [atto-spec](https://github.com/atto-lang/atto-spec), with executable guest evidence tracked by [atto-platform-conformance](https://github.com/atto-lang/atto-platform-conformance). Follow current ownership, borrowing, effects, actor, and syntax rules there; do not infer implemented features from a README or unexecuted CI.

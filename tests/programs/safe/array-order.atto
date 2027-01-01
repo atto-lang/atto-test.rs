@@ -1,0 +1,27 @@
+// One producer sends both, so they arrive in order.
+define actor Log as
+  state {
+    let int count = 0;
+    let Array<int> lines = new Array<int>();
+  }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    self.handle_state(critical-write |s| -> { s.count = s.count + 1; s.lines.add(mail.value); });
+  }
+end
+define actor Producer as
+  let ActorRef<Log> log;
+  init(ActorRef<Log> log): void using state.write {
+    self.handle_state(critical-write |s| -> { s.log = log; });
+  }
+  receive(ActorMail<int> mail): void using state.read {
+    val log = self.handle_state(critical-read |s| -> s.log);
+    log.send(mail.value);
+  }
+end
+pub fnc main(): int {
+  val log = spawn Log();
+  val one = spawn Producer(log);
+  one.send(1);
+  one.send(2);
+  return 0;
+}

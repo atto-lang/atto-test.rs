@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 toml = "0.8"
 tempfile = "3"
+sha2 = "0.10"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
