@@ -207,7 +207,7 @@ impl Trace {
         let event = match tag {
             "A" => {
                 let actor = word(0)?;
-                let info = Actor { ty: words.get(3)?.parse().ok()?, lane: word(1)?, serial: word(4)? != 0 };
+                let info = Actor { ty: words.get(3)?.parse().ok()?, lane: word(1)?, serial: word(4)? & 1 != 0 };
                 self.actors.insert(actor, info);
                 Event::Spawn { frame: word(2)?, actor }
             }

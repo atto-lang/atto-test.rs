@@ -139,6 +139,7 @@ mod tests {
         let steps = "R 9 0 1\nD 1 m 1\nR 10 0 1\nW 10 0 2\nD 1 w 1\nW 9 0 5\n";
         assert_eq!(run(0, steps), [Kind::LostUpdate]);
         assert_eq!(run(1, steps), [], "a serial actor has no overlapping receives");
+        assert_eq!(run(2, steps), [Kind::LostUpdate], "another bit: the actor has threads of its own");
     }
 
     #[test]
