@@ -55,14 +55,29 @@ impl Random {
     }
 }
 
-fn features(run: &Run) -> Vec<u64> {
-    let bucket = |count: u64| u64::from(64 - count.leading_zeros());
+fn bucket(count: u64) -> u64 {
+    return u64::from(64 - count.leading_zeros());
+}
+
+/// How far the operands of a comparison are apart. A check for a missing value
+/// compares an address with zero, and every copy of a program has others, so
+/// whatever could be an address is equally far from zero.
+fn apart(a: i64, b: i64) -> u64 {
+    let address = |value: i64| (1 << 32..1 << 48).contains(&value);
+    if (a == 0 && address(b)) || (b == 0 && address(a)) {
+        return bucket(1 << 32);
+    }
+    return bucket(a.abs_diff(b));
+}
+
+/// What a run did, as far as the search looks at it.
+pub fn features(run: &Run) -> Vec<u64> {
     let mut out: Vec<u64> = Vec::new();
     if let Some(map) = &run.coverage {
         out.extend(map[..EDGES].iter().enumerate().filter(|(_, hits)| **hits != 0).map(|(edge, hits)| hash(&[1, edge as u64, bucket((*hits).into())])));
     }
     // Getting closer to an equality is progress, even on the same path.
-    out.extend(compared(run).into_iter().map(|(place, a, b)| hash(&[10, place as u64, bucket(a.abs_diff(b))])));
+    out.extend(compared(run).into_iter().map(|(place, a, b)| hash(&[10, place as u64, apart(a, b)])));
     let mut counts: BTreeMap<u64, u64> = BTreeMap::new();
     for event in run.trace.turns.iter().flat_map(|turn| &turn.events) {
         let ty = |actor: i64| run.trace.actors.get(&actor).map_or(0, |info| info.ty + 1);
@@ -300,6 +315,14 @@ fn shrink(program: &Program, found: Failure, jobs: usize) -> Failure {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_address_is_just_far_from_zero() {
+        assert_eq!(apart(0x1_0298_9b80, 0), apart(0, 0x7ffe_16f2_ae7c));
+        assert_ne!(apart(100, 0), apart(3, 0));
+        assert_ne!(apart(-100, 0), apart(-3, 0));
+        assert_ne!(apart(1 << 40, 1 << 39), apart(1 << 40, (1 << 40) - 1));
+    }
 
     #[test]
     fn literals_and_comparisons_become_input() {

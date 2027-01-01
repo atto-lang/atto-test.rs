@@ -50,7 +50,9 @@ static void record(uint64_t place, uint64_t a, uint64_t b) {
     slot[1] = a;
     slot[2] = b;
 }
-#define compare(a, b) record((uint64_t)(uintptr_t)__builtin_return_address(0), a, b)
+/* Counted from this file's own code: the system loads each copy of a program at
+ * another address, and a seed has to mean one search. */
+#define compare(a, b) record((uint64_t)((uintptr_t)__builtin_return_address(0) - (uintptr_t)&record), a, b)
 void __sanitizer_cov_trace_cmp1(uint8_t a, uint8_t b) { compare(a, b); }
 void __sanitizer_cov_trace_cmp2(uint16_t a, uint16_t b) { compare(a, b); }
 void __sanitizer_cov_trace_cmp4(uint32_t a, uint32_t b) { compare((uint64_t)(int32_t)a, (uint64_t)(int32_t)b); }
