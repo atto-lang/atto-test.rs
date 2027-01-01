@@ -436,7 +436,11 @@ Exit 0: scoped observed pass; 1: finding/failure; 2: invalid/inconclusive."#
         .ok()
         .and_then(|path| path.canonicalize().ok());
     let companion = current.as_ref().map(|path| {
-        path.with_file_name(if cfg!(windows) { "oreslang.exe" } else { "oreslang" })
+        path.with_file_name(if cfg!(windows) {
+            "oreslang.exe"
+        } else {
+            "oreslang"
+        })
     });
     let bin = Path::new(env!("CARGO_MANIFEST_DIR")).join("bin");
     let known_wrappers = [
