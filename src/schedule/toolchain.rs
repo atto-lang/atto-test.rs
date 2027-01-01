@@ -93,8 +93,9 @@ impl Toolchain {
         let mut object = dir.join("guest.o");
         if self.cranelift() {
             let mut command = Command::new(&self.compiler);
-            command.arg("emit-hosted-nominal-object-v1").arg(source);
-            std::fs::write(&object, run("the compiler", &mut command)?).map_err(|error| error.to_string())?;
+            command.arg(if coverage { "emit-fuzz-nominal-object-v1" } else { "emit-hosted-nominal-object-v1" }).arg(source);
+            let bytes = run("the compiler", &mut command).map_err(|error| if coverage && error.contains("usage:") { "--fuzz needs a newer orescranelift (emit-fuzz-nominal-object-v1)".into() } else { error })?;
+            std::fs::write(&object, bytes).map_err(|error| error.to_string())?;
         } else {
             let ir = dir.join("guest.ll");
             run("the compiler", Command::new(&self.compiler).arg("--emit-nominal-llvm-v1").arg(source).arg("-o").arg(&ir))?;
@@ -105,10 +106,15 @@ impl Toolchain {
             }
             run("clang", &mut command)?;
         }
-        if coverage && !self.cranelift() {
+        if coverage {
             let (code, hooks, joined) = (dir.join("coverage.c"), dir.join("coverage.o"), dir.join("joined.o"));
             std::fs::write(&code, COVERAGE).map_err(|error| error.to_string())?;
-            run("clang", Command::new(&self.clang).args(["-O2", "-std=c11", "-c"]).arg(&code).arg("-o").arg(&hooks))?;
+            let mut command = Command::new(&self.clang);
+            command.args(["-O2", "-std=c11", "-c"]).arg(&code).arg("-o").arg(&hooks);
+            if self.cranelift() {
+                command.arg("-DATTO_OBJECT_GUARDS");
+            }
+            run("clang", &mut command)?;
             run("ld", Command::new("ld").arg("-r").arg(&object).arg(&hooks).arg("-o").arg(&joined))?;
             object = joined;
         }

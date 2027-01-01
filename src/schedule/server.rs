@@ -5,7 +5,7 @@
 
 use super::fuzz::MAP;
 use super::run::Plan;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::ffi::CString;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::Path;
@@ -113,7 +113,17 @@ impl Server {
         if coverage {
             command.env("ATTO_FUZZ_COVERAGE", format!("{}:{name}", COVERAGE.0));
         }
-        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(fail)?;
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        // On Linux a program cannot start while it is open for writing. Another
+        // thread that starts a process holds such a file open for a moment, also
+        // when this one is done with writing it.
+        let busy = Instant::now() + Duration::from_secs(5);
+        let mut child = loop {
+            match command.spawn() {
+                Err(error) if error.kind() == ErrorKind::ExecutableFileBusy && Instant::now() < busy => std::thread::sleep(Duration::from_millis(5)),
+                other => break other.map_err(fail)?,
+            }
+        };
         let requests = child.stdin.take().ok_or("no pipe")?;
         let answers = BufReader::new(child.stdout.take().ok_or("no pipe")?);
         return Ok(Self { child, requests, answers, block, coverage });

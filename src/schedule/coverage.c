@@ -16,6 +16,16 @@ struct map {
 static struct map *map;
 static uint32_t guards;
 
+#ifdef ATTO_OBJECT_GUARDS
+/* orescranelift writes no code that runs at the start, as clang does for its objects. */
+void __sanitizer_cov_trace_pc_guard_init(uint32_t *start, uint32_t *stop);
+extern uint32_t atto_fuzz_guards_v1[];
+extern const uint64_t atto_fuzz_guard_count_v1;
+__attribute__((constructor)) static void start(void) {
+    __sanitizer_cov_trace_pc_guard_init(atto_fuzz_guards_v1, atto_fuzz_guards_v1 + atto_fuzz_guard_count_v1);
+}
+#endif
+
 void __sanitizer_cov_trace_pc_guard_init(uint32_t *start, uint32_t *stop) {
     if (start == stop || *start) return;
     for (uint32_t *at = start; at < stop; ++at) *at = guards++ % (EDGES - 1) + 1;
