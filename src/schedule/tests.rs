@@ -84,9 +84,6 @@ fn fuzz_limits(jobs: usize, orders: bool) -> super::fuzz::Limits {
 #[ignore = "needs ATTO_COMPILER and ATTO_RUNTIME_DIR"]
 fn coverage_leads_the_fuzzer_through_a_parser() {
     let tools = Toolchain::find(Wanted::default()).unwrap();
-    if tools.cranelift() {
-        return; // It has no coverage, and without that this is out of reach.
-    }
     let work = tempfile::tempdir().unwrap();
     let mut program = program(&tools, "fuzz/parser", work.path());
     program.binary = tools.build(&source("fuzz/parser"), &work.path().join("covered"), true).unwrap();

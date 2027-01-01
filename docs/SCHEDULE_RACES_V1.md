@@ -123,11 +123,10 @@ allow = ["Account.balance", "order:Log.last"]
 ## Fuzzing
 
 The fuzzer gives the program input on stdin and keeps every input that does
-something new. With `atto-llvm` it sees which branches ran and how close each
-comparison came, so it can get through magic words and nested checks. Cranelift
-has no such instrumentation yet, and the fuzzer then sees only messages, state
-and failures; it is much weaker. A failing input is made as short as possible
-and saved in `.atto/test/failures`.
+something new. It also sees which branches ran and how close each comparison came,
+so it can get through magic words and nested checks. That works with `atto-llvm`
+and with an `orescranelift` that has `emit-fuzz-nominal-object-v1`. A failing
+input is made as short as possible and saved in `.atto/test/failures`.
 
 With `--race` too, it tries the orders of the 16 inputs that made the program do
 the most, and removes the input lines a race does not need.

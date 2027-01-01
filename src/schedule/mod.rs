@@ -251,7 +251,7 @@ fn builds(options: &Options, tools: &Toolchain, work: &Path) -> Vec<Result<Progr
     let build = |at: usize| -> Result<Program, String> {
         let dir = work.join(at.to_string());
         let binary = tools.build(&options.files[at], &dir, options.fuzz)?;
-        let program = Program { binary, work: dir, input: options.input.clone(), timeout: options.timeout, turns: options.turns, coverage: options.fuzz && !tools.cranelift(), idle: Default::default() };
+        let program = Program { binary, work: dir, input: options.input.clone(), timeout: options.timeout, turns: options.turns, coverage: options.fuzz, idle: Default::default() };
         // The first start can be slow, so it is made here, beside the others.
         program.run(&Plan::default())?;
         return Ok(program);
@@ -402,7 +402,7 @@ fn summary(options: &Options, tools: &Toolchain, one: &Tested) -> String {
         Ok(result) if one.fuzzed.is_some() => {
             let word = ["ok  ", "FAIL", "INCONCLUSIVE"][one.code() as usize];
             let found = one.fuzzed.as_ref().expect("checked");
-            let edges = found.edges.map_or("no edge coverage with this compiler".into(), |edges| format!("{edges} edges"));
+            let edges = found.edges.map_or("no coverage".into(), |edges| format!("{edges} branches"));
             out += &format!("{word} {file}: {} inputs, {} kept, {edges}, {:.1}s", found.cases, found.corpus.len(), result.elapsed.as_secs_f64());
             if options.race {
                 out += &format!(", {} orders of the {} richest", result.orders, found.corpus.len().min(16));
