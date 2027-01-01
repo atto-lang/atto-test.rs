@@ -1,0 +1,32 @@
+// The first receive waits for something that only the second one does, so the
+// "+ 10" is lost in every order. Only the read of the element shows it.
+define actor Latch as
+  receive(ActorMail<int> mail): void {}
+end
+define actor Stock as
+  state {
+    let Array<int> counts = [0, 0];
+    let ActorRef<Latch> latch;
+  }
+  init(ActorRef<Latch> latch): void using state.write {
+    self.handle_state(critical-write |s| -> { s.latch = latch; });
+  }
+  susp receive(ActorMail<int> mail): void using state.read, state.write {
+    val latch = self.handle_state(critical-read |s| -> s.latch);
+    if mail.value == 1 do
+      val int before = self.handle_state(critical-read |s| -> s.counts[0]);
+      await latch.get_done();
+      self.handle_state(critical-write |s| -> { s.counts.set(0, before + 1); });
+    else
+      self.handle_state(critical-write |s| -> { s.counts.set(0, s.counts[0] + 10); });
+      stop! latch;
+    fi
+  }
+end
+pub fnc main(): int {
+  val latch = spawn Latch();
+  val stock = spawn Stock(latch);
+  stock.send(1);
+  stock.send(2);
+  return 0;
+}

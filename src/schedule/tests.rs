@@ -3,6 +3,7 @@
 //!   ATTO_COMPILER=... ATTO_RUNTIME_DIR=... cargo test --lib schedule::tests -- --ignored
 
 use super::explore::{explore, parallel, Class, Limits};
+use super::pattern::{overlaps, Kind};
 use super::run::{Input, Outcome, Plan, Program};
 use super::toolchain::{Toolchain, Wanted};
 use std::collections::BTreeSet;
@@ -11,17 +12,23 @@ use std::time::Duration;
 
 const LIMITS: Limits = Limits { schedules: 20_000, time: Duration::from_secs(60), jobs: 4, seed: 1, any_exit: false };
 
-const PROGRAMS: [(&str, Option<(Class, &str)>); 16] = [
+const PROGRAMS: [(&str, Option<(Class, &str)>); 22] = [
+    ("racy/after-columns", Some((Class::Order, "Log.last"))),
     ("racy/array-order", Some((Class::Order, "Log.lines"))),
     ("safe/array-order", None),
     ("racy/deadlock", Some((Class::Deadlock, "waits for a value in channel"))),
     ("racy/last-writer", Some((Class::Order, "Cell.value"))),
     ("racy/lost-update", Some((Class::LostUpdate, "Account.balance"))),
+    ("racy/lost-update-array", Some((Class::LostUpdate, "Stock.counts"))),
     ("racy/mailbox-overflow", Some((Class::Overflow, "Sink"))),
     ("racy/oversold", Some((Class::StaleDecision, "Seats.free"))),
+    ("racy/reentrant-array", Some((Class::LostUpdate, "Stock.counts"))),
+    ("racy/reentrant-scan", Some((Class::LostUpdate, "Stock.counts"))),
     ("racy/send-after-stop", Some((Class::Shutdown, "Sink"))),
     ("racy/sleep-is-not-a-lock", Some((Class::Timing, "Worker.ready"))),
     ("racy/use-before-ready", Some((Class::Order, "Cache.value"))),
+    ("safe/array-elements", None),
+    ("safe/array-scan", None),
     ("safe/commuting-counter", None),
     ("safe/deadlock", None),
     ("safe/lost-update", None),
@@ -36,7 +43,7 @@ fn source(name: &str) -> PathBuf {
 
 fn program(tools: &Toolchain, name: &str, work: &Path) -> Program {
     let work = work.join(name);
-    let binary = tools.build(&source(name), &work, false).unwrap();
+    let binary = tools.build(&source(name), &work, false, true).unwrap();
     return Program { binary, work, input: Input::default(), timeout: Duration::from_secs(60), turns: 20000, coverage: false, idle: Default::default() };
 }
 
@@ -72,7 +79,9 @@ fn planted_races_are_found_and_fixed_programs_pass() {
         }
         let random = outcomes_of_random_orders(&program);
         assert!(random.is_subset(&result.seen), "{name}: random orders reached more: {:?}", random.difference(&result.seen));
-        assert_eq!(expected.is_some(), result.seen.len() > 1, "{name}");
+        // Those lose the update in every order, so no two orders differ.
+        let varies = expected.is_some() && !name.contains("reentrant");
+        assert_eq!(varies, result.seen.len() > 1, "{name}");
     });
 }
 
@@ -86,7 +95,7 @@ fn coverage_leads_the_fuzzer_through_a_parser() {
     let tools = Toolchain::find(Wanted::default()).unwrap();
     let work = tempfile::tempdir().unwrap();
     let mut program = program(&tools, "fuzz/parser", work.path());
-    program.binary = tools.build(&source("fuzz/parser"), &work.path().join("covered"), true).unwrap();
+    program.binary = tools.build(&source("fuzz/parser"), &work.path().join("covered"), true, false).unwrap();
     program.coverage = true;
     let text = std::fs::read_to_string(source("fuzz/parser")).unwrap();
     let found = super::fuzz::fuzz(&program, &text, Vec::new(), fuzz_limits(4, false)).unwrap();
@@ -117,6 +126,59 @@ fn a_race_that_needs_the_right_input_is_found() {
         .map(|finding| finding.key.class)
         .collect();
     assert!(races.contains(&Class::LostUpdate), "{races:?}");
+}
+
+/// The same program twice, with its numbers in fields and as elements of one
+/// array. In every order it has to show the same overlaps.
+#[test]
+#[ignore = "needs ATTO_COMPILER and ATTO_RUNTIME_DIR"]
+fn elements_of_an_array_are_seen_like_fields() {
+    let tools = Toolchain::find(Wanted::default()).unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let plain = program(&tools, "random/steps", work.path());
+    let mut text = std::fs::read_to_string(source("random/steps")).unwrap();
+    for (from, to) in [
+        ("let int x = 1;\n  let int y = 0;", "let Array<int> xy = [1, 0];"),
+        ("let int z = 0;", "let Array<int> zs = [0];"),
+        ("s.x = s.x * 2 + 1;", "s.xy.set(0, s.xy[0] * 2 + 1);"),
+        ("s.y = s.y + 1;", "s.xy.set(1, s.xy[1] + 1);"),
+        ("s.x = before + 10;", "s.xy.set(0, before + 10);"),
+        ("s.y = seen;", "s.xy.set(1, seen);"),
+        ("s.y = now + 100;", "s.xy.set(1, now + 100);"),
+        ("s.z = before + 1;", "s.zs.set(0, before + 1);"),
+        ("-> s.x)", "-> s.xy[0])"),
+        ("-> s.z)", "-> s.zs[0])"),
+    ] {
+        assert!(text.contains(from), "{from}");
+        text = text.replace(from, to);
+    }
+    // The compilers refuse a path through a link.
+    let root = work.path().canonicalize().unwrap();
+    let (file, dir) = (root.join("arrays.atto"), root.join("arrays"));
+    std::fs::write(&file, text).unwrap();
+    let arrays = Program { binary: tools.build(&file, &dir, false, true).unwrap(), work: dir, ..program(&tools, "random/steps", work.path()) };
+    let of = |program: &Program, plan: &Plan, input: &Input| -> BTreeSet<(Kind, i64, String, bool)> {
+        let run = program.run_with(plan, input).unwrap();
+        let name = |actor, field| match run.trace.field(actor, field).unwrap().name.as_str() {
+            "x" | "y" => "xy".into(),
+            "z" => "zs".into(),
+            other => other.to_owned(),
+        };
+        return overlaps(&run.trace).iter().map(|one| (one.kind, one.actor, name(one.actor, one.field), one.visible)).collect();
+    };
+    let cases: Vec<u64> = (1..=400).collect();
+    let found = parallel(4, &cases, |seed| {
+        let pick = |at: u64, n: u64| super::order::hash(&[*seed, at]) % n;
+        let line = |at| format!("{}{}\n", ["l", "a", "b"][pick(at, 3) as usize], 1 + pick(at + 100, if pick(at, 3) == 0 { 5 } else { 8 }));
+        let input = Input { args: Vec::new(), stdin: (0..3 + pick(0, 4)).map(|at| line(at + 1)).collect::<String>().into_bytes() };
+        let plan = Plan { picks: Vec::new(), seed: Some(*seed) };
+        let one = of(&plain, &plan, &input);
+        assert_eq!(one, of(&arrays, &plan, &input), "{:?} with random:{seed}", String::from_utf8_lossy(&input.stdin));
+        return one.len();
+    });
+    let some = found.iter().filter(|count| **count > 0).count();
+    eprintln!("{some} of {} runs have overlaps, the same with arrays", found.len());
+    assert!(some >= 40, "too few overlaps to say anything: {some}");
 }
 
 /// Little programs nobody thought about. When the exploration says that it saw

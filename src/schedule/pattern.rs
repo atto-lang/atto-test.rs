@@ -1,7 +1,8 @@
 //! Overlaps that a single trace proves: a receive that acts on state it read
 //! before a wait, after another receive changed that state.
 
-use super::trace::{Event, Trace};
+use super::trace::{Access as Use, Event, Trace};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
@@ -24,18 +25,54 @@ struct Access {
     turn: usize,
     frame: i64,
     write: bool,
+    /// Of a number or a text. An array has one for all its elements.
     value: i64,
     changed: bool,
 }
 
+/// What a receive can read and write on its own: a field, or of an array its
+/// length and the elements from one number on.
+const WHOLE: i64 = -2;
+const LENGTH: i64 = -1;
+type Cell = (i64, usize, i64);
+
+/// Where the elements of each array have to be told apart. Those between two
+/// of these numbers were always used together.
+fn cuts(trace: &Trace) -> BTreeMap<(i64, usize), BTreeSet<i64>> {
+    let mut out: BTreeMap<(i64, usize), BTreeSet<i64>> = BTreeMap::new();
+    for event in trace.turns.iter().flat_map(|turn| &turn.events) {
+        if let Event::Elements { frame, field, first, last, .. } = *event {
+            if let Some(actor) = trace.actor_of(frame) {
+                out.entry((actor, field)).or_default().extend([first, last + 1]);
+            }
+        }
+    }
+    return out;
+}
+
 pub fn overlaps(trace: &Trace) -> Vec<Overlap> {
-    let mut fields: std::collections::BTreeMap<(i64, usize), Vec<Access>> = std::collections::BTreeMap::new();
+    let cuts = cuts(trace);
+    let mut fields: BTreeMap<Cell, Vec<Access>> = BTreeMap::new();
     let mut effects: Vec<(i64, usize)> = Vec::new();
     for (turn, step) in trace.turns.iter().enumerate() {
         for event in &step.events {
             let (frame, field, write, value) = match *event {
                 Event::Read { frame, field, value } => (frame, field, false, value),
                 Event::Write { frame, field, value } => (frame, field, true, value),
+                Event::Elements { frame, field, access, first, last } => {
+                    let (write, changed) = (access != Use::Read, access == Use::Change);
+                    if write {
+                        effects.push((frame, turn));
+                    }
+                    let Some(actor) = trace.actor_of(frame) else { continue };
+                    if trace.actors.get(&actor).is_none_or(|info| info.serial) {
+                        continue;
+                    }
+                    for cell in cuts[&(actor, field)].range(first..=last) {
+                        fields.entry((actor, field, *cell)).or_default().push(Access { turn, frame, write, value: 0, changed });
+                    }
+                    continue;
+                }
                 Event::Send { frame, .. } | Event::Stop { frame, .. } | Event::End { frame, ok: false } => {
                     effects.push((frame, turn));
                     continue;
@@ -46,16 +83,16 @@ pub fn overlaps(trace: &Trace) -> Vec<Overlap> {
                 effects.push((frame, turn));
             }
             let Some(actor) = trace.actor_of(frame) else { continue };
-            if trace.actors.get(&actor).is_none_or(|info| info.serial) {
+            if trace.actors.get(&actor).is_none_or(|info| info.serial) || cuts.contains_key(&(actor, field)) {
                 continue;
             }
-            let all = fields.entry((actor, field)).or_default();
+            let all = fields.entry((actor, field, WHOLE)).or_default();
             let changed = write && all.last().is_none_or(|last| last.value != value);
             all.push(Access { turn, frame, write, value, changed });
         }
     }
     let mut out: Vec<Overlap> = Vec::new();
-    for ((actor, field), all) in &fields {
+    for ((actor, field, cell), all) in &fields {
         for (at, read) in all.iter().enumerate().filter(|(_, access)| !access.write) {
             // The first change by another receive while this one was waiting.
             let Some(other) = all[at + 1..]
@@ -65,11 +102,12 @@ pub fn overlaps(trace: &Trace) -> Vec<Overlap> {
                 continue;
             };
             let own = all[at + 1..].iter().find(|access| access.frame == read.frame && access.turn > read.turn);
-            let over = own.filter(|own| own.write && own.turn > other.turn);
+            // Adding an element counts on from the length of that moment.
+            let over = own.filter(|own| own.write && own.turn > other.turn && *cell != LENGTH);
             let visible = over.is_some_and(|own| {
                 // What it writes over is the last value before its write.
                 let before = all.iter().rev().skip_while(|access| !std::ptr::eq(*access, own)).nth(1);
-                before.is_some_and(|before| before.frame != read.frame && before.value != own.value)
+                before.is_some_and(|before| before.frame != read.frame && own.changed)
             });
             let acts = effects.iter().any(|(frame, turn)| *frame == read.frame && *turn > other.turn);
             let kind = match (over.is_some(), acts) {
@@ -101,6 +139,16 @@ mod tests {
         let steps = "R 9 0 1\nD 1 m 1\nR 10 0 1\nW 10 0 2\nD 1 w 1\nW 9 0 5\n";
         assert_eq!(run(0, steps), [Kind::LostUpdate]);
         assert_eq!(run(1, steps), [], "a serial actor has no overlapping receives");
+    }
+
+    #[test]
+    fn elements_of_an_array_are_apart() {
+        let steps = |mine: &str, other: &str| format!("r 9 0 {mine}\nD 1 m 1\n{other}\nW 10 0 2\nD 1 w 1\nw 9 0 {mine}\nW 9 0 5\n");
+        assert_eq!(run(0, &steps("0 3", "w 10 0 2 2")), [Kind::LostUpdate]);
+        assert_eq!(run(0, &steps("2 2", "w 10 0 0 9")), [Kind::LostUpdate]);
+        assert_eq!(run(0, &steps("0 1", "w 10 0 2 9")), [], "two different elements");
+        assert_eq!(run(0, &steps("0 1", "v 10 0 0 1")), [], "the other write changed nothing");
+        assert_eq!(run(0, &steps("-1 -1", "w 10 0 -1 -1")), [Kind::StaleDecision], "both added something");
     }
 
     #[test]

@@ -152,8 +152,12 @@ atto-index.rs.
 - "Every order that can matter" rests on one table of which operations depend on
   each other (`Touch` in `src/schedule/cover.rs`). It errs towards more runs. It
   was checked against random orders of random programs, not proved.
-- Reads of an array in actor state are not seen, only writes and the contents at
-  the end. A lost update of an array is therefore reported as `order`.
+- Which elements of an array a receive used is known only with a runtime that
+  knows `ATTO_SCHEDULE_CONTROL=2` and, for `orescranelift`, with one that has
+  `emit-race-nominal-object-v1`. With older ones it says so, and a lost update of an
+  array can be reported as `order`, or not at all if every order loses it.
+- A lost update is reported even if every order has it. A decision on an old value
+  is reported only if some order has another result.
 - The number of orders grows quickly with the number of independent senders and
   sleeps. Then the budget ends first, and the report says so.
 - Tested on macOS and Linux, both on arm64. It needs clang 15 or newer.

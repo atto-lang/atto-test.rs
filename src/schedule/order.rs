@@ -7,7 +7,7 @@
 //! nothing. This is dynamic partial-order reduction (Flanagan and Godefroid,
 //! POPL 2005) with time as one more thing that can be scheduled.
 
-use super::trace::{Event, Role, Trace, MAIN, TIME, WAIT_ACTOR_DONE, WAIT_ACTOR_READY,
+use super::trace::{Access, Event, Role, Trace, MAIN, TIME, WAIT_ACTOR_DONE, WAIT_ACTOR_READY,
     WAIT_CHANNEL_READ, WAIT_CHANNEL_WRITE, WAIT_SLEEP, WAIT_TASK};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -211,6 +211,10 @@ impl<'a> Order<'a> {
                     }
                     Event::Write { field, .. } => {
                         one.writes.extend(owner.map(|actor| (actor, field)));
+                    }
+                    Event::Elements { field, access, .. } => {
+                        let all = if access == Access::Read { &mut one.reads } else { &mut one.writes };
+                        all.extend(owner.map(|actor| (actor, field)));
                     }
                     Event::Channel { channel, .. } => {
                         one.channels.insert(channel);
@@ -591,6 +595,7 @@ impl<'a> Order<'a> {
                 Event::Stop { frame: f, actor: a } => hash(&[14, frame(f), actor(a)]),
                 Event::Read { frame: f, field, .. } => hash(&[15, frame(f), field as u64]),
                 Event::Write { frame: f, field, .. } => hash(&[16, frame(f), field as u64]),
+                Event::Elements { frame: f, field, access, first, last } => hash(&[19, frame(f), field as u64, access as u64, first as u64, last as u64]),
                 Event::Channel { frame: f, write, channel } => hash(&[17, frame(f), write.into(), channel as u64]),
                 Event::Opaque => 18,
             })

@@ -1,0 +1,33 @@
+// The number that shows the race comes after a field that is stored in columns.
+define inverted class Item as
+  pub let int n;
+  pub let bool seen;
+  pub constructor(int n) { self.n = n; self.seen = false; }
+end
+define actor Log as
+  state {
+    let InvertedArray<Item> items = new InvertedArray<Item>();
+    let int last = 0;
+  }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    self.handle_state(critical-write |s| -> { s.last = mail.value; });
+  }
+end
+define actor Producer as
+  let ActorRef<Log> log;
+  init(ActorRef<Log> log): void using state.write {
+    self.handle_state(critical-write |s| -> { s.log = log; });
+  }
+  receive(ActorMail<int> mail): void using state.read {
+    val log = self.handle_state(critical-read |s| -> s.log);
+    log.send(mail.value);
+  }
+end
+pub fnc main(): int {
+  val log = spawn Log();
+  val one = spawn Producer(log);
+  val two = spawn Producer(log);
+  one.send(1);
+  two.send(2);
+  return 0;
+}

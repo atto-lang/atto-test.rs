@@ -2,7 +2,7 @@
 
 use super::explore::{Class, Finding};
 use super::run::{show, Input, Program};
-use super::trace::{Event, Role, Trace, MAIN, TIME};
+use super::trace::{Access, Event, Field, Role, Trace, MAIN, TIME};
 use std::fmt::Write;
 
 #[derive(Clone, Debug)]
@@ -90,7 +90,8 @@ fn places(source: &str, actor: &str, field: &str) -> Vec<Place> {
                 continue;
             }
             let after = rest.trim_start();
-            let assigns = (after.starts_with('=') && !after.starts_with("==")) || ["+=", "-=", "*=", "/="].iter().any(|op| after.starts_with(op));
+            let writes = ["+=", "-=", "*=", "/=", "<-", ".set(", ".add(", ".push(", ".pop("];
+            let assigns = (after.starts_with('=') && !after.starts_with("==")) || writes.iter().any(|op| after.starts_with(op));
             found = Some(found.unwrap_or(false) || assigns);
         }
         if let Some(write) = found {
@@ -123,6 +124,30 @@ fn who(trace: &Trace, frame: i64) -> String {
     };
 }
 
+/// `counts[0], counts[4-9], length of counts`, or just `counts`.
+fn elements(field: &Field, ranges: impl Iterator<Item = (i64, i64)>) -> String {
+    let name = &field.name;
+    let mut all: Vec<(i64, i64)> = ranges.collect();
+    all.sort_unstable();
+    let mut ranges: Vec<(i64, i64)> = Vec::new();
+    for (first, last) in all {
+        match ranges.last_mut() {
+            Some(before) if before.0 >= 0 && first <= before.1 + 1 => before.1 = before.1.max(last),
+            _ => ranges.push((first, last)),
+        }
+    }
+    // The numbers of other containers are not those of their source.
+    if ranges.len() > 4 || !field.ty.starts_with('[') {
+        return name.clone();
+    }
+    let one = |(first, last): &(i64, i64)| match first {
+        -1 => format!("length of {name}"),
+        _ if first == last => format!("{name}[{first}]"),
+        _ => format!("{name}[{first}-{last}]"),
+    };
+    return ranges.iter().map(one).collect::<Vec<_>>().join(", ");
+}
+
 pub fn steps_of(trace: &Trace) -> Vec<String> {
     return steps(trace, "", Class::Order);
 }
@@ -140,7 +165,9 @@ fn steps(trace: &Trace, actor: &str, class: Class) -> Vec<String> {
             continue;
         }
         let mut lines: Vec<(i64, Vec<String>)> = Vec::new();
-        for event in &turn.events {
+        // An array is told by its elements where the runtime names them.
+        let named = |frame: i64, of: usize| turn.events.iter().any(|event| matches!(event, Event::Elements { frame: at, field, .. } if (*at, *field) == (frame, of)));
+        for (at, event) in turn.events.iter().enumerate() {
             let Some(frame) = event.frame() else { continue };
             let about = |other: i64| trace.type_name(other) == actor;
             let own = trace.actor_of(frame).is_some_and(about);
@@ -153,6 +180,21 @@ fn steps(trace: &Trace, actor: &str, class: Class) -> Vec<String> {
             let start = trace.frames.get(&frame).is_some_and(|info| info.role == Role::Start);
             let text = match *event {
                 Event::Read { field, value: read, .. } if own || everyone => format!("reads {}", value(field, read)),
+                Event::Write { field, .. } if named(frame, field) => continue,
+                Event::Elements { field, access, .. } if own || everyone => {
+                    let same = |other: &&Event| matches!(other, Event::Elements { frame: by, field: of, access: how, .. }
+                        if (*by, *of) == (frame, field) && (*how == Access::Read) == (access == Access::Read));
+                    if start || turn.events[..at].iter().any(|other| same(&other)) {
+                        continue;
+                    }
+                    let what = name(field).map_or("state".into(), |field| {
+                        elements(field, turn.events.iter().filter(same).filter_map(|event| match event {
+                            Event::Elements { first, last, .. } => Some((*first, *last)),
+                            _ => None,
+                        }))
+                    });
+                    format!("{} {what}", if access == Access::Read { "reads" } else { "writes" })
+                }
                 Event::Write { field, value: new, .. } if (own || everyone) && !start => format!("writes {}", value(field, new)),
                 Event::Wait { kind: 21, .. } if own || everyone => "waits for a sleep".into(),
                 Event::Wait { kind: 7, object, .. } if everyone => format!("reads channel {object}"),
