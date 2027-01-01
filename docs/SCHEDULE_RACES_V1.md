@@ -108,7 +108,7 @@ nothing left does the report say "every order that can matter".
 | `--turns N` | 20000 | a run is given up after this many turns |
 | `--seed N` | 1 | for the random part of a search |
 | `--cases N` | | inputs to try with `--fuzz` |
-| `--corpus DIR` | `.atto/test/corpus/NAME` | inputs kept between runs of `--fuzz` |
+| `--corpus DIR` | | more inputs to start from, besides those kept in `.atto/test/corpus/NAME` |
 | `--stdin FILE` | empty | input for `--race` |
 | `--schedule PLAN` | | run one order: `default`, `random:SEED` or the plan from a report |
 | `--report PATH` | `.atto/test/race-report.json` | where the JSON goes |
@@ -132,6 +132,12 @@ something new. It also sees which branches ran and how close each comparison cam
 so it can get through magic words and nested checks. That works with `atto-llvm`
 and with an `orescranelift` that has `emit-fuzz-nominal-object-v1`. A failing
 input is made as short as possible and saved in `.atto/test/failures`.
+
+The same program, `--seed` and starting inputs give the same search, with any number
+of `--jobs`. Two things change it: inputs kept by an earlier run, which are tried
+first, and `--budget`, which ends a search earlier on a slower machine. To repeat a
+search, start from the same `.atto/test/corpus`, set `--cases` and give it enough time.
+A program that looks at the time, at files or at the network can still differ.
 
 With `--race` too, it tries the orders of the 16 inputs that made the program do
 the most, and removes the input lines a race does not need.

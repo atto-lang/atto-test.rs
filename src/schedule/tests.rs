@@ -105,6 +105,41 @@ fn coverage_leads_the_fuzzer_through_a_parser() {
     assert!(matches!(lines[..], [b"strict", last] if last.starts_with(b"limit=") && last.len() == 23), "{lines:?}");
 }
 
+/// Otherwise a seed does not say which inputs a search tries.
+#[test]
+#[ignore = "needs ATTO_COMPILER and ATTO_RUNTIME_DIR"]
+fn a_seed_means_one_search() {
+    let tools = Toolchain::find(Wanted::default()).unwrap();
+    let work = tempfile::tempdir().unwrap();
+    for name in ["fuzz/parser", "fuzz/commands"] {
+        let mut program = program(&tools, name, work.path());
+        program.binary = tools.build(&source(name), &work.path().join("covered"), true, false).unwrap();
+        program.coverage = true;
+        for stdin in [&b""[..], b"strict\nlimit=1\n", b"12\n7\n"] {
+            let input = Input { args: Vec::new(), stdin: stdin.to_vec() };
+            let learned: Vec<Vec<u64>> = (0..4)
+                .map(|_| {
+                    program.idle.lock().unwrap().clear(); // another copy, at other addresses
+                    return super::fuzz::features(&program.run_with(&Plan::default(), &input).unwrap());
+                })
+                .collect();
+            assert!(learned.iter().all(|one| *one == learned[0]), "{name}: copies of the program differ for {stdin:?}");
+        }
+        let text = std::fs::read_to_string(source(name)).unwrap();
+        let search = |jobs| {
+            program.idle.lock().unwrap().clear();
+            let found = super::fuzz::fuzz(&program, &text, Vec::new(), super::fuzz::Limits { cases: 1_000, time: Duration::from_secs(600), ..fuzz_limits(jobs, true) }).unwrap();
+            return (found.cases, found.features, found.edges, found.failure.map(|failure| failure.input), found.corpus);
+        };
+        let first = search(1);
+        for jobs in [4, 8] {
+            let again = search(jobs);
+            assert_eq!((again.0, again.1, again.2, &again.3), (first.0, first.1, first.2, &first.3), "{name} with {jobs} jobs");
+            assert!(again.4 == first.4, "{name} with {jobs} jobs: another corpus");
+        }
+    }
+}
+
 #[test]
 #[ignore = "needs ATTO_COMPILER and ATTO_RUNTIME_DIR"]
 fn a_race_that_needs_the_right_input_is_found() {
