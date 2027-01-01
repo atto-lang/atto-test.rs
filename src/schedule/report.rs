@@ -24,30 +24,48 @@ pub struct Explained {
     pub places: Vec<Place>,
 }
 
-pub fn explain(program: &Program, source: &str, input: &Input, finding: Finding, allow: &[String]) -> Explained {
+pub fn explain(
+    program: &Program,
+    source: &str,
+    input: &Input,
+    finding: Finding,
+    allow: &[String],
+) -> Explained {
     let again = program.run_with(&finding.plan, input);
     let replayed = again.as_ref().is_ok_and(|run| run.text == finding.text);
     let (actor, field) = split(&finding.key.subject);
-    let steps = again.map(|run| steps(&run.trace, actor, finding.key.class)).unwrap_or_default();
+    let steps = again
+        .map(|run| steps(&run.trace, actor, finding.key.class))
+        .unwrap_or_default();
     let subject = &finding.key.subject;
-    let allowed = allow.iter().any(|one| one == subject || *one == format!("{}:{subject}", finding.key.class.name()));
+    let allowed = allow
+        .iter()
+        .any(|one| one == subject || *one == format!("{}:{subject}", finding.key.class.name()));
     return Explained {
         replayed,
         allowed,
         steps,
-        places: field.map(|field| places(source, actor, field)).unwrap_or_default(),
+        places: field
+            .map(|field| places(source, actor, field))
+            .unwrap_or_default(),
         input: input.clone(),
         finding,
     };
 }
 
 fn split(subject: &str) -> (&str, Option<&str>) {
-    return subject.split_once('.').map_or((subject, None), |(actor, field)| (actor, Some(field)));
+    return subject
+        .split_once('.')
+        .map_or((subject, None), |(actor, field)| (actor, Some(field)));
 }
 
 fn what(explained: &Explained) -> &'static str {
     let class = explained.finding.key.class;
-    return if class == Class::Failure && !explained.input.stdin.is_empty() { "the program fails on this input" } else { meaning(class) };
+    return if class == Class::Failure && !explained.input.stdin.is_empty() {
+        "the program fails on this input"
+    } else {
+        meaning(class)
+    };
 }
 
 fn meaning(class: Class) -> &'static str {
@@ -68,8 +86,15 @@ fn places(source: &str, actor: &str, field: &str) -> Vec<Place> {
     let mut out = Vec::new();
     let mut inside = false;
     for (at, line) in source.lines().enumerate() {
-        let words: Vec<&str> = line.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|word| !word.is_empty()).collect();
-        if let Some(name) = words.iter().position(|word| *word == "actor").filter(|_| words.first() == Some(&"define")) {
+        let words: Vec<&str> = line
+            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .filter(|word| !word.is_empty())
+            .collect();
+        if let Some(name) = words
+            .iter()
+            .position(|word| *word == "actor")
+            .filter(|_| words.first() == Some(&"define"))
+        {
             inside = words.get(name + 1) == Some(&actor);
         } else if line.starts_with("end") || line.starts_with('}') {
             inside = false;
@@ -90,12 +115,19 @@ fn places(source: &str, actor: &str, field: &str) -> Vec<Place> {
                 continue;
             }
             let after = rest.trim_start();
-            let writes = ["+=", "-=", "*=", "/=", "<-", ".set(", ".add(", ".push(", ".pop("];
-            let assigns = (after.starts_with('=') && !after.starts_with("==")) || writes.iter().any(|op| after.starts_with(op));
+            let writes = [
+                "+=", "-=", "*=", "/=", "<-", ".set(", ".add(", ".push(", ".pop(",
+            ];
+            let assigns = (after.starts_with('=') && !after.starts_with("=="))
+                || writes.iter().any(|op| after.starts_with(op));
             found = Some(found.unwrap_or(false) || assigns);
         }
         if let Some(write) = found {
-            out.push(Place { line: at + 1, write, text: line.trim().to_owned() });
+            out.push(Place {
+                line: at + 1,
+                write,
+                text: line.trim().to_owned(),
+            });
         }
     }
     return out;
@@ -103,17 +135,27 @@ fn places(source: &str, actor: &str, field: &str) -> Vec<Place> {
 
 fn who(trace: &Trace, frame: i64) -> String {
     let Some(info) = trace.frames.get(&frame) else {
-        return if frame == MAIN { "main".into() } else { format!("task {frame}") };
+        return if frame == MAIN {
+            "main".into()
+        } else {
+            format!("task {frame}")
+        };
     };
     let name = trace.type_name(info.actor);
     return match info.role {
         Role::Start => format!("{name} (start)"),
         Role::TearDown => format!("{name} (tear_down)"),
         Role::Receive => {
-            let sender = trace.turns.iter().flat_map(|turn| &turn.events).find_map(|event| match event {
-                Event::Send { frame, actor, seq, .. } if (*actor, *seq) == (info.actor, info.seq) => Some(*frame),
-                _ => None,
-            });
+            let sender = trace
+                .turns
+                .iter()
+                .flat_map(|turn| &turn.events)
+                .find_map(|event| match event {
+                    Event::Send {
+                        frame, actor, seq, ..
+                    } if (*actor, *seq) == (info.actor, info.seq) => Some(*frame),
+                    _ => None,
+                });
             let from = match sender.map(|frame| (frame, trace.actor_of(frame))) {
                 Some((_, Some(actor))) => format!("{} {actor}", trace.type_name(actor)),
                 Some((frame, None)) => who(trace, frame),
@@ -155,7 +197,10 @@ pub fn steps_of(trace: &Trace) -> Vec<String> {
 /// The turns that involve the actor type, in the order they ran.
 fn steps(trace: &Trace, actor: &str, class: Class) -> Vec<String> {
     const MOST: usize = 14;
-    let everyone = actor.is_empty() || class == Class::Deadlock || class == Class::Failure || actor.contains(' ');
+    let everyone = actor.is_empty()
+        || class == Class::Deadlock
+        || class == Class::Failure
+        || actor.contains(' ');
     let mut out = Vec::new();
     for turn in &trace.turns {
         if turn.lane == TIME {
@@ -166,44 +211,84 @@ fn steps(trace: &Trace, actor: &str, class: Class) -> Vec<String> {
         }
         let mut lines: Vec<(i64, Vec<String>)> = Vec::new();
         // An array is told by its elements where the runtime names them.
-        let named = |frame: i64, of: usize| turn.events.iter().any(|event| matches!(event, Event::Elements { frame: at, field, .. } if (*at, *field) == (frame, of)));
+        let named = |frame: i64, of: usize| {
+            turn.events.iter().any(|event| matches!(event, Event::Elements { frame: at, field, .. } if (*at, *field) == (frame, of)))
+        };
         for (at, event) in turn.events.iter().enumerate() {
             let Some(frame) = event.frame() else { continue };
             let about = |other: i64| trace.type_name(other) == actor;
             let own = trace.actor_of(frame).is_some_and(about);
-            let name = |field: usize| trace.actor_of(frame).and_then(|actor| trace.field(actor, field));
+            let name = |field: usize| {
+                trace
+                    .actor_of(frame)
+                    .and_then(|actor| trace.field(actor, field))
+            };
             let value = |field: usize, value: i64| match name(field) {
-                Some(field) if !field.ty.contains("Ref<") => format!("{} = {}", field.name, show(&field.ty, value)),
+                Some(field) if !field.ty.contains("Ref<") => {
+                    format!("{} = {}", field.name, show(&field.ty, value))
+                }
                 Some(field) => field.name.clone(),
                 None => "state".into(),
             };
-            let start = trace.frames.get(&frame).is_some_and(|info| info.role == Role::Start);
+            let start = trace
+                .frames
+                .get(&frame)
+                .is_some_and(|info| info.role == Role::Start);
             let text = match *event {
-                Event::Read { field, value: read, .. } if own || everyone => format!("reads {}", value(field, read)),
+                Event::Read {
+                    field, value: read, ..
+                } if own || everyone => format!("reads {}", value(field, read)),
                 Event::Write { field, .. } if named(frame, field) => continue,
                 Event::Elements { field, access, .. } if own || everyone => {
-                    let same = |other: &&Event| matches!(other, Event::Elements { frame: by, field: of, access: how, .. }
-                        if (*by, *of) == (frame, field) && (*how == Access::Read) == (access == Access::Read));
+                    let same = |other: &&Event| {
+                        matches!(other, Event::Elements { frame: by, field: of, access: how, .. }
+                        if (*by, *of) == (frame, field) && (*how == Access::Read) == (access == Access::Read))
+                    };
                     if start || turn.events[..at].iter().any(|other| same(&other)) {
                         continue;
                     }
                     let what = name(field).map_or("state".into(), |field| {
-                        elements(field, turn.events.iter().filter(same).filter_map(|event| match event {
-                            Event::Elements { first, last, .. } => Some((*first, *last)),
-                            _ => None,
-                        }))
+                        elements(
+                            field,
+                            turn.events
+                                .iter()
+                                .filter(same)
+                                .filter_map(|event| match event {
+                                    Event::Elements { first, last, .. } => Some((*first, *last)),
+                                    _ => None,
+                                }),
+                        )
                     });
-                    format!("{} {what}", if access == Access::Read { "reads" } else { "writes" })
+                    format!(
+                        "{} {what}",
+                        if access == Access::Read {
+                            "reads"
+                        } else {
+                            "writes"
+                        }
+                    )
                 }
-                Event::Write { field, value: new, .. } if (own || everyone) && !start => format!("writes {}", value(field, new)),
+                Event::Write {
+                    field, value: new, ..
+                } if (own || everyone) && !start => format!("writes {}", value(field, new)),
                 Event::Wait { kind: 21, .. } if own || everyone => "waits for a sleep".into(),
-                Event::Wait { kind: 7, object, .. } if everyone => format!("reads channel {object}"),
-                Event::Wait { kind: 8, object, .. } if everyone => format!("writes channel {object}"),
+                Event::Wait {
+                    kind: 7, object, ..
+                } if everyone => format!("reads channel {object}"),
+                Event::Wait {
+                    kind: 8, object, ..
+                } if everyone => format!("writes channel {object}"),
                 Event::Wait { kind: 2, .. } | Event::Wait { kind: 21, .. } => continue,
                 Event::Wait { .. } if own => "waits".into(),
-                Event::Send { actor, code: 0, .. } if about(actor) => format!("sends to {}", trace.type_name(actor)),
-                Event::Send { actor, .. } if about(actor) => format!("sends to {}, which is refused", trace.type_name(actor)),
-                Event::Stop { actor, .. } if about(actor) => format!("stops {}", trace.type_name(actor)),
+                Event::Send { actor, code: 0, .. } if about(actor) => {
+                    format!("sends to {}", trace.type_name(actor))
+                }
+                Event::Send { actor, .. } if about(actor) => {
+                    format!("sends to {}, which is refused", trace.type_name(actor))
+                }
+                Event::Stop { actor, .. } if about(actor) => {
+                    format!("stops {}", trace.type_name(actor))
+                }
                 Event::End { ok: false, .. } => "fails".into(),
                 _ => continue,
             };
@@ -216,7 +301,11 @@ fn steps(trace: &Trace, actor: &str, class: Class) -> Vec<String> {
                 _ => lines.push((frame, vec![text])),
             }
         }
-        out.extend(lines.into_iter().map(|(frame, parts)| format!("{}: {}", who(trace, frame), parts.join(", "))));
+        out.extend(
+            lines
+                .into_iter()
+                .map(|(frame, parts)| format!("{}: {}", who(trace, frame), parts.join(", "))),
+        );
     }
     while out.last().is_some_and(|last| last == "time passes") {
         out.pop();
@@ -238,10 +327,25 @@ pub fn text(file: &str, explained: &Explained, replay: &str) -> String {
         _ => format!(" on {}", finding.key.subject),
     };
     let label = if explained.allowed { "allowed" } else { "RACE" };
-    let label = if finding.key.class == Class::Failure { "FAIL" } else { label };
-    let _ = writeln!(out, "{label} {}{subject}: {}", finding.key.class.name(), what(explained));
+    let label = if finding.key.class == Class::Failure {
+        "FAIL"
+    } else {
+        label
+    };
+    let _ = writeln!(
+        out,
+        "{label} {}{subject}: {}",
+        finding.key.class.name(),
+        what(explained)
+    );
     for place in &explained.places {
-        let _ = writeln!(out, "    {file}:{}: {} {}", place.line, if place.write { "write" } else { "read " }, place.text);
+        let _ = writeln!(
+            out,
+            "    {file}:{}: {} {}",
+            place.line,
+            if place.write { "write" } else { "read " },
+            place.text
+        );
     }
     if !explained.steps.is_empty() {
         let _ = writeln!(out, "  How it happens:");
@@ -251,16 +355,34 @@ pub fn text(file: &str, explained: &Explained, replay: &str) -> String {
     }
     if let Some((_, other)) = &finding.contrast {
         let _ = writeln!(out, "  Result: {}", finding.outcome.unlike(other));
-        let _ = writeln!(out, "  In another order: {}", other.unlike(&finding.outcome));
+        let _ = writeln!(
+            out,
+            "  In another order: {}",
+            other.unlike(&finding.outcome)
+        );
     } else if finding.outcome.failed() {
-        let _ = writeln!(out, "  Result: {}", finding.outcome.unlike(&super::run::Outcome { exit: "0".into(), ..Default::default() }));
+        let _ = writeln!(
+            out,
+            "  Result: {}",
+            finding.outcome.unlike(&super::run::Outcome {
+                exit: "0".into(),
+                ..Default::default()
+            })
+        );
     }
     if !explained.input.stdin.is_empty() {
-        let _ = writeln!(out, "  Input: {:?}", String::from_utf8_lossy(&explained.input.stdin));
+        let _ = writeln!(
+            out,
+            "  Input: {:?}",
+            String::from_utf8_lossy(&explained.input.stdin)
+        );
     }
     let _ = writeln!(out, "  Replay: {replay}");
     if !explained.replayed {
-        let _ = writeln!(out, "  This schedule did not repeat exactly, so treat the finding with care.");
+        let _ = writeln!(
+            out,
+            "  This schedule did not repeat exactly, so treat the finding with care."
+        );
     }
     return out;
 }
@@ -289,10 +411,17 @@ fn list(items: impl Iterator<Item = String>) -> String {
 pub fn finding_json(explained: &Explained) -> String {
     let finding = &explained.finding;
     let (actor, field) = split(&finding.key.subject);
-    let known = |name: Option<&str>| name.filter(|name| !name.is_empty() && !name.contains(' ')).map_or("null".into(), quote);
+    let known = |name: Option<&str>| {
+        name.filter(|name| !name.is_empty() && !name.contains(' '))
+            .map_or("null".into(), quote)
+    };
     let (other, result) = match &finding.contrast {
         Some((plan, other)) => (
-            format!("{{\"schedule\":{},\"result\":{}}}", quote(&plan.to_string()), quote(&other.unlike(&finding.outcome))),
+            format!(
+                "{{\"schedule\":{},\"result\":{}}}",
+                quote(&plan.to_string()),
+                quote(&other.unlike(&finding.outcome))
+            ),
             finding.outcome.unlike(other),
         ),
         None => ("null".into(), finding.outcome.unlike(&Default::default())),
@@ -328,7 +457,10 @@ mod tests {
     #[test]
     fn finds_the_lines_of_a_field_in_one_actor() {
         let source = "define actor A as\n  let int x = 0;\n  a(|s| -> s.x);\n  s.x = s.xy;\n  if s.x == 1 do\nend\ndefine actor B as\n  s.x = 1;\nend\n";
-        let found: Vec<(usize, bool)> = places(source, "A", "x").iter().map(|place| (place.line, place.write)).collect();
+        let found: Vec<(usize, bool)> = places(source, "A", "x")
+            .iter()
+            .map(|place| (place.line, place.write))
+            .collect();
         assert_eq!(found, [(3, false), (4, true), (5, false)]);
     }
 

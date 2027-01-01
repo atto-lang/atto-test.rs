@@ -7,8 +7,10 @@
 //! nothing. This is dynamic partial-order reduction (Flanagan and Godefroid,
 //! POPL 2005) with time as one more thing that can be scheduled.
 
-use super::trace::{Access, Event, Role, Trace, MAIN, TIME, WAIT_ACTOR_DONE, WAIT_ACTOR_READY,
-    WAIT_CHANNEL_READ, WAIT_CHANNEL_WRITE, WAIT_SLEEP, WAIT_TASK};
+use super::trace::{
+    Access, Event, Role, Trace, MAIN, TIME, WAIT_ACTOR_DONE, WAIT_ACTOR_READY, WAIT_CHANNEL_READ,
+    WAIT_CHANNEL_WRITE, WAIT_SLEEP, WAIT_TASK,
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Longer runs are explored without this analysis.
@@ -42,16 +44,30 @@ pub type Mail = (i64, i64);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cause {
     /// Two receives of one actor use the same field.
-    State { actor: i64, field: usize },
+    State {
+        actor: i64,
+        field: usize,
+    },
     /// Two messages to one actor, and handling them conflicts.
-    Mail { first: Mail, second: Mail },
+    Mail {
+        first: Mail,
+        second: Mail,
+    },
     /// A message or a receive against the end of its actor.
-    Stop { actor: i64 },
+    Stop {
+        actor: i64,
+    },
     /// A send against a full mailbox.
-    Full { actor: i64 },
-    Channel { channel: i64 },
+    Full {
+        actor: i64,
+    },
+    Channel {
+        channel: i64,
+    },
     /// A receive that fails resets the state that the others use.
-    Failure { actor: i64 },
+    Failure {
+        actor: i64,
+    },
     Time,
     Opaque,
 }
@@ -116,7 +132,9 @@ fn mix(value: u64) -> u64 {
     return z ^ (z >> 31);
 }
 pub fn hash(parts: &[u64]) -> u64 {
-    return parts.iter().fold(0x5bd1_e995, |sum, part| mix(sum ^ mix(*part)));
+    return parts
+        .iter()
+        .fold(0x5bd1_e995, |sum, part| mix(sum ^ mix(*part)));
 }
 fn text_hash(text: &str) -> u64 {
     return text.bytes().fold(7, |sum, byte| mix(sum ^ u64::from(byte)));
@@ -127,8 +145,14 @@ fn inboxes(trace: &Trace) -> BTreeMap<i64, Inbox> {
     for (at, turn) in trace.turns.iter().enumerate() {
         for event in &turn.events {
             match *event {
-                Event::Deliver { actor, .. } | Event::Send { actor, code: 1, .. } => out.entry(actor).or_default().sent.push(at),
-                Event::Begin { actor, role: Role::Receive, .. } => out.entry(actor).or_default().taken.push(at),
+                Event::Deliver { actor, .. } | Event::Send { actor, code: 1, .. } => {
+                    out.entry(actor).or_default().sent.push(at)
+                }
+                Event::Begin {
+                    actor,
+                    role: Role::Receive,
+                    ..
+                } => out.entry(actor).or_default().taken.push(at),
                 _ => {}
             }
         }
@@ -173,7 +197,11 @@ impl<'a> Order<'a> {
 
     /// The turns that had to come before `second` could try what it did.
     fn past(&self, second: usize, cause: &Cause) -> &Bits {
-        return if matches!(cause, Cause::Channel { .. }) { &self.asked[second] } else { &self.causal[second] };
+        return if matches!(cause, Cause::Channel { .. }) {
+            &self.asked[second]
+        } else {
+            &self.causal[second]
+        };
     }
 
     fn causally_before(&self, first: usize, second: usize) -> bool {
@@ -199,7 +227,11 @@ impl<'a> Order<'a> {
                             one.full.insert(actor);
                         }
                     }
-                    Event::Begin { actor, role: Role::Receive, .. } => {
+                    Event::Begin {
+                        actor,
+                        role: Role::Receive,
+                        ..
+                    } => {
                         one.begins.insert(actor);
                         one.lives.insert(actor);
                     }
@@ -213,16 +245,26 @@ impl<'a> Order<'a> {
                         one.writes.extend(owner.map(|actor| (actor, field)));
                     }
                     Event::Elements { field, access, .. } => {
-                        let all = if access == Access::Read { &mut one.reads } else { &mut one.writes };
+                        let all = if access == Access::Read {
+                            &mut one.reads
+                        } else {
+                            &mut one.writes
+                        };
                         all.extend(owner.map(|actor| (actor, field)));
                     }
                     Event::Channel { channel, .. } => {
                         one.channels.insert(channel);
                     }
-                    Event::Wait { kind: WAIT_CHANNEL_READ | WAIT_CHANNEL_WRITE, object, .. } => {
+                    Event::Wait {
+                        kind: WAIT_CHANNEL_READ | WAIT_CHANNEL_WRITE,
+                        object,
+                        ..
+                    } => {
                         one.channels.insert(object);
                     }
-                    Event::Wait { kind: WAIT_SLEEP, .. } => one.arms = true,
+                    Event::Wait {
+                        kind: WAIT_SLEEP, ..
+                    } => one.arms = true,
                     Event::End { ok: false, .. } => one.failed.extend(owner),
                     Event::Opaque => one.opaque = true,
                     _ => continue,
@@ -234,8 +276,18 @@ impl<'a> Order<'a> {
                 touch.join(&one);
             }
             for event in &turn.events {
-                if let Event::Send { frame, actor, seq, code: 0 } = event {
-                    self.frames.entry(*frame).or_default().mail.push((*actor, *seq));
+                if let Event::Send {
+                    frame,
+                    actor,
+                    seq,
+                    code: 0,
+                } = event
+                {
+                    self.frames
+                        .entry(*frame)
+                        .or_default()
+                        .mail
+                        .push((*actor, *seq));
                 }
             }
             self.turns.push(touch);
@@ -301,7 +353,12 @@ impl<'a> Order<'a> {
                     Event::TaskEnd { task } => {
                         finished.insert(task, t);
                     }
-                    Event::Begin { frame, actor, role, seq } => match role {
+                    Event::Begin {
+                        frame,
+                        actor,
+                        role,
+                        seq,
+                    } => match role {
                         Role::Start => before.extend(asked.get(&actor)),
                         Role::Receive => {
                             before.extend(ready.get(&actor));
@@ -310,10 +367,15 @@ impl<'a> Order<'a> {
                             let serial = trace.actors.get(&actor).is_some_and(|info| info.serial);
                             let earlier = begun.entry(actor).or_default();
                             for (at, seq, other) in earlier.iter() {
-                                let kept = sent.zip(delivered.get(&(actor, *seq)))
-                                    .is_some_and(|(sent, first)| *first == sent || self.causal[sent].has(*first));
+                                let kept = sent.zip(delivered.get(&(actor, *seq))).is_some_and(
+                                    |(sent, first)| *first == sent || self.causal[sent].has(*first),
+                                );
                                 if kept {
-                                    before.push(if serial { last.get(other).copied().unwrap_or(*at) } else { *at });
+                                    before.push(if serial {
+                                        last.get(other).copied().unwrap_or(*at)
+                                    } else {
+                                        *at
+                                    });
                                 }
                             }
                             earlier.push((t, seq, frame));
@@ -324,20 +386,30 @@ impl<'a> Order<'a> {
                             }
                         }
                     },
-                    Event::Wait { frame, kind, object } => {
+                    Event::Wait {
+                        frame,
+                        kind,
+                        object,
+                    } => {
                         waiting.insert(frame, t);
                         if kind == WAIT_SLEEP {
                             asleep.insert(frame, object);
                         }
                     }
-                    Event::Resume { frame, kind, object } => match kind {
+                    Event::Resume {
+                        frame,
+                        kind,
+                        object,
+                    } => match kind {
                         WAIT_ACTOR_READY => before.extend(ready.get(&object)),
                         WAIT_ACTOR_DONE => before.extend(ended.get(&object)),
                         WAIT_TASK => before.extend(finished.get(&object)),
                         WAIT_SLEEP => {}
                         WAIT_CHANNEL_READ | WAIT_CHANNEL_WRITE => {
                             // A write that had to wait needed room.
-                            if kind == WAIT_CHANNEL_WRITE && waiting.get(&frame).is_some_and(|at| *at != t) {
+                            if kind == WAIT_CHANNEL_WRITE
+                                && waiting.get(&frame).is_some_and(|at| *at != t)
+                            {
                                 got.extend(read.get(&object));
                             }
                         }
@@ -380,8 +452,11 @@ impl<'a> Order<'a> {
 
     fn find_races(&mut self, direct: &[Vec<usize>]) {
         let n = self.trace.turns.len();
-        let woken_by: HashMap<usize, usize> =
-            self.woken.iter().flat_map(|(time, turns)| turns.iter().map(|turn| (*turn, *time))).collect();
+        let woken_by: HashMap<usize, usize> = self
+            .woken
+            .iter()
+            .flat_map(|(time, turns)| turns.iter().map(|turn| (*turn, *time)))
+            .collect();
         let names = self.names();
         let mut hashes = Vec::with_capacity(n);
         for second in 0..n {
@@ -391,14 +466,19 @@ impl<'a> Order<'a> {
                 if row.has(first) {
                     continue;
                 }
-                let needed = direct[second].binary_search(&first).is_ok() || woken_by.get(&second) == Some(&first);
+                let needed = direct[second].binary_search(&first).is_ok()
+                    || woken_by.get(&second) == Some(&first);
                 let cause = self.conflict(first, second);
                 if !needed && cause.is_none() {
                     continue;
                 }
                 if let Some(cause) = cause {
                     if !self.past(second, &cause).has(first) {
-                        self.races.push(Race { first, second, cause });
+                        self.races.push(Race {
+                            first,
+                            second,
+                            cause,
+                        });
                     }
                 }
                 row.set(first);
@@ -408,7 +488,11 @@ impl<'a> Order<'a> {
             self.full.push(row);
             parents.sort_unstable();
             let label = self.label(second, &names);
-            hashes.push(if label == 0 { hash(&parents) } else { mix(label ^ hash(&parents)) });
+            hashes.push(if label == 0 {
+                hash(&parents)
+            } else {
+                mix(label ^ hash(&parents))
+            });
             if label != 0 {
                 self.class = self.class.wrapping_add(mix(hashes[second]));
             }
@@ -427,7 +511,10 @@ impl<'a> Order<'a> {
         for one in &a.mail {
             for two in &b.mail {
                 if one.0 == two.0 && self.mail_conflicts(*one, *two) {
-                    return Some(Cause::Mail { first: *one, second: *two });
+                    return Some(Cause::Mail {
+                        first: *one,
+                        second: *two,
+                    });
                 }
             }
         }
@@ -441,7 +528,9 @@ impl<'a> Order<'a> {
     /// the receive that `first` began had not taken its message out yet.
     fn overflows_without(&self, first: usize, second: usize) -> Option<i64> {
         return self.inboxes.iter().find_map(|(actor, inbox)| {
-            if inbox.taken.binary_search(&first).is_err() || inbox.sent.binary_search(&second).is_err() {
+            if inbox.taken.binary_search(&first).is_err()
+                || inbox.sent.binary_search(&second).is_err()
+            {
                 return None;
             }
             let sent = inbox.sent.partition_point(|turn| *turn <= second);
@@ -452,28 +541,50 @@ impl<'a> Order<'a> {
 
     /// Whether it can matter which of two messages to one actor is first.
     fn mail_conflicts(&self, one: Mail, two: Mail) -> bool {
-        let handled = |mail: Mail| self.handled.get(&mail).and_then(|frame| self.frames.get(frame));
+        let handled = |mail: Mail| {
+            self.handled
+                .get(&mail)
+                .and_then(|frame| self.frames.get(frame))
+        };
         let (Some(a), Some(b)) = (handled(one), handled(two)) else {
             return true;
         };
         if a.conflict(b, self.trace).is_some() || (a.arms && b.arms) {
             return true;
         }
-        let touched = |touch: &Touch| touch.mail.iter().map(|mail| mail.0).collect::<BTreeSet<_>>();
+        let touched = |touch: &Touch| {
+            touch
+                .mail
+                .iter()
+                .map(|mail| mail.0)
+                .collect::<BTreeSet<_>>()
+        };
         if !touched(a).is_disjoint(&touched(b)) {
             return true;
         }
         // A serial actor uses its state in one receive at a time.
-        let state = |x: &Touch, y: &Touch| x.writes.iter().any(|at| y.reads.contains(at) || y.writes.contains(at));
+        let state = |x: &Touch, y: &Touch| {
+            x.writes
+                .iter()
+                .any(|at| y.reads.contains(at) || y.writes.contains(at))
+        };
         return state(a, b) || state(b, a);
     }
 
-
     /// The state that makes the order of two messages matter.
     pub fn shared_state(&self, one: Mail, two: Mail) -> Option<(i64, usize)> {
-        let frame = |mail: Mail| self.handled.get(&mail).and_then(|frame| self.frames.get(frame));
+        let frame = |mail: Mail| {
+            self.handled
+                .get(&mail)
+                .and_then(|frame| self.frames.get(frame))
+        };
         let (a, b) = (frame(one)?, frame(two)?);
-        let shared = |x: &Touch, y: &Touch| x.writes.iter().find(|at| y.reads.contains(at) || y.writes.contains(at)).copied();
+        let shared = |x: &Touch, y: &Touch| {
+            x.writes
+                .iter()
+                .find(|at| y.reads.contains(at) || y.writes.contains(at))
+                .copied()
+        };
         return shared(a, b).or_else(|| shared(b, a));
     }
     /// The lanes that lead to the other order when one runs instead of `first`.
@@ -494,7 +605,10 @@ impl<'a> Order<'a> {
             return out.into_iter().collect();
         }
         if turns[i].lane == TIME
-            && self.woken.get(&i).is_some_and(|woken| woken.iter().any(|turn| self.causally_before(*turn, j)))
+            && self
+                .woken
+                .get(&i)
+                .is_some_and(|woken| woken.iter().any(|turn| self.causally_before(*turn, j)))
         {
             return Vec::new();
         }
@@ -520,8 +634,12 @@ impl<'a> Order<'a> {
             if lane(turns[q].lane) == MAIN && turns[i].lane == MAIN && enabled.contains(&NEW_TASK) {
                 out.insert(NEW_TASK);
             }
-            if enabled.contains(&TIME) && turns[i].lane != TIME
-                && self.woken.range(i + 1..j).any(|(_, woken)| woken.contains(&q))
+            if enabled.contains(&TIME)
+                && turns[i].lane != TIME
+                && self
+                    .woken
+                    .range(i + 1..j)
+                    .any(|(_, woken)| woken.contains(&q))
             {
                 out.insert(TIME);
             }
@@ -551,11 +669,21 @@ impl<'a> Order<'a> {
                     let name = hash(&[3, of(&names, frame), next(frame, 3)]);
                     names.frames.insert(task, name);
                 }
-                Event::Send { frame, actor, seq, code: 0 } => {
+                Event::Send {
+                    frame,
+                    actor,
+                    seq,
+                    code: 0,
+                } => {
                     let name = hash(&[4, of(&names, frame), next(frame, 4)]);
                     names.mail.insert((actor, seq), name);
                 }
-                Event::Begin { frame, actor, role, seq } => {
+                Event::Begin {
+                    frame,
+                    actor,
+                    role,
+                    seq,
+                } => {
                     let message = match role {
                         Role::Start => 5,
                         Role::TearDown => 6,
@@ -592,18 +720,48 @@ impl<'a> Order<'a> {
                 Event::TaskEnd { task } => hash(&[8, frame(task)]),
                 Event::Ready { actor: a } => hash(&[9, actor(a)]),
                 Event::Ended { actor: a } => hash(&[10, actor(a)]),
-                Event::Send { frame: f, actor: a, seq, code } => hash(&[11, frame(f), actor(a), mail((a, seq)), code.into()]),
+                Event::Send {
+                    frame: f,
+                    actor: a,
+                    seq,
+                    code,
+                } => hash(&[11, frame(f), actor(a), mail((a, seq)), code.into()]),
                 Event::Deliver { actor: a, seq } => hash(&[12, mail((a, seq))]),
                 Event::Drop { actor: a, seq } => hash(&[13, mail((a, seq))]),
                 Event::Stop { frame: f, actor: a } => hash(&[14, frame(f), actor(a)]),
-                Event::Read { frame: f, field, .. } => hash(&[15, frame(f), field as u64]),
-                Event::Write { frame: f, field, .. } => hash(&[16, frame(f), field as u64]),
-                Event::Elements { frame: f, field, access, first, last } => hash(&[19, frame(f), field as u64, access as u64, first as u64, last as u64]),
-                Event::Channel { frame: f, write, channel } => hash(&[17, frame(f), write.into(), channel as u64]),
+                Event::Read {
+                    frame: f, field, ..
+                } => hash(&[15, frame(f), field as u64]),
+                Event::Write {
+                    frame: f, field, ..
+                } => hash(&[16, frame(f), field as u64]),
+                Event::Elements {
+                    frame: f,
+                    field,
+                    access,
+                    first,
+                    last,
+                } => hash(&[
+                    19,
+                    frame(f),
+                    field as u64,
+                    access as u64,
+                    first as u64,
+                    last as u64,
+                ]),
+                Event::Channel {
+                    frame: f,
+                    write,
+                    channel,
+                } => hash(&[17, frame(f), write.into(), channel as u64]),
                 Event::Opaque => 18,
             })
             .collect();
-        return if parts.is_empty() { 0 } else { hash(&parts) | 1 };
+        return if parts.is_empty() {
+            0
+        } else {
+            hash(&parts) | 1
+        };
     }
 }
 
@@ -635,27 +793,45 @@ impl Touch {
 
     fn conflict(&self, other: &Self, trace: &Trace) -> Option<Cause> {
         let one_way = |a: &Self, b: &Self| {
-            if let Some(actor) = a.stops.iter().find(|at| b.lives.contains(at) || b.stops.contains(at)) {
+            if let Some(actor) = a
+                .stops
+                .iter()
+                .find(|at| b.lives.contains(at) || b.stops.contains(at))
+            {
                 return Some(Cause::Stop { actor: *actor });
             }
-            let uses = |actor: &i64| b.reads.iter().chain(&b.writes).any(|at| at.0 == *actor) || b.failed.contains(actor);
+            let uses = |actor: &i64| {
+                b.reads.iter().chain(&b.writes).any(|at| at.0 == *actor) || b.failed.contains(actor)
+            };
             if let Some(actor) = a.failed.iter().find(|actor| uses(actor)) {
                 return Some(Cause::Failure { actor: *actor });
             }
             // The receives of a serial actor never overlap, so only the order
             // of its messages can change.
             let shared = a.writes.iter().find(|at| {
-                (b.reads.contains(at) || b.writes.contains(at)) && !trace.actors.get(&at.0).is_some_and(|info| info.serial)
+                (b.reads.contains(at) || b.writes.contains(at))
+                    && !trace.actors.get(&at.0).is_some_and(|info| info.serial)
             });
             if let Some((actor, field)) = shared {
-                return Some(Cause::State { actor: *actor, field: *field });
+                return Some(Cause::State {
+                    actor: *actor,
+                    field: *field,
+                });
             }
-            let full = a.full.iter().find(|at| b.begins.contains(at) || b.mail.iter().any(|mail| mail.0 == **at));
+            let full = a
+                .full
+                .iter()
+                .find(|at| b.begins.contains(at) || b.mail.iter().any(|mail| mail.0 == **at));
             return full.map(|actor| Cause::Full { actor: *actor });
         };
         return one_way(self, other)
             .or_else(|| one_way(other, self))
-            .or_else(|| self.channels.intersection(&other.channels).next().map(|id| Cause::Channel { channel: *id }));
+            .or_else(|| {
+                self.channels
+                    .intersection(&other.channels)
+                    .next()
+                    .map(|id| Cause::Channel { channel: *id })
+            });
     }
 }
 
@@ -675,7 +851,12 @@ mod tests {
         let full = |text: &str| -> Vec<(usize, usize)> {
             let trace = Trace::parse(text).unwrap();
             let order = Order::new(&trace).unwrap();
-            order.races.iter().filter(|race| matches!(race.cause, Cause::Full { actor: 1 })).map(|race| (race.first, race.second)).collect()
+            order
+                .races
+                .iter()
+                .filter(|race| matches!(race.cause, Cause::Full { actor: 1 }))
+                .map(|race| (race.first, race.second))
+                .collect()
         };
         assert_eq!(full(TIGHT), [(2, 3)]);
         assert!(full(&TIGHT.replace("mailbox 3", "mailbox 4")).is_empty());
@@ -689,7 +870,11 @@ mod tests {
             "atto-schedule 1\nN 0 A\nn 0 state let x:int;\nD 0 m 0\nA 1 1 0 0 0\nL 0 1\nP 1 0\n\
              D 1 m 1\nB 9 1 1 0 0\nK 9 {WAIT_SLEEP} 100\n{between}D -1 T -1\nC 100\nD 1 w 1\nW 9 0 5\nE 9 1\n"
         );
-        return Order::new(&Trace::parse(&text).unwrap()).unwrap().woken.into_iter().collect();
+        return Order::new(&Trace::parse(&text).unwrap())
+            .unwrap()
+            .woken
+            .into_iter()
+            .collect();
     }
 
     #[test]
@@ -698,6 +883,9 @@ mod tests {
         // It went on before, because its actor stops or the sleep was for no
         // time at all, and waits for something else when the clock moves.
         assert_eq!(woken(&format!("D 1 w 1\nR 9 0 1\nK 9 {WAIT_TASK} 7\n")), []);
-        assert_eq!(woken(&format!("D 1 w 1\nR 9 0 1\nK 9 {WAIT_SLEEP} 400\n")), []);
+        assert_eq!(
+            woken(&format!("D 1 w 1\nR 9 0 1\nK 9 {WAIT_SLEEP} 400\n")),
+            []
+        );
     }
 }
