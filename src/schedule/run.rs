@@ -4,7 +4,6 @@ use super::server::Server;
 use super::trace::{Event, Role, Stopped, Trace};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -97,21 +96,21 @@ impl Outcome {
         return self.exit != "0" || !self.failures.is_empty();
     }
 
-    /// `Account.balance` if that is what differs between the final states.
-    pub fn differing_field(&self, other: &Self) -> String {
+    /// `Account.balance` and whatever else differs between the final states.
+    pub fn differing_fields(&self, other: &Self) -> Vec<String> {
         let (mine, theirs) = (minus(&self.state, &other.state), minus(&other.state, &self.state));
         let parts = |text: &str| {
             let (name, fields) = text.split_once(" { ")?;
             return Some((name.to_owned(), fields.trim_end_matches(" }").split(", ").map(str::to_owned).collect::<Vec<_>>()));
         };
+        let mut out = Vec::new();
         for (name, fields) in mine.iter().filter_map(|text| parts(text)) {
             for (_, others) in theirs.iter().filter_map(|text| parts(text)).filter(|(other, _)| *other == name) {
-                if let Some((field, _)) = fields.iter().zip(&others).find(|(a, b)| a != b).and_then(|(a, _)| a.split_once(" = ")) {
-                    return format!("{name}.{field}");
-                }
+                let unlike = fields.iter().zip(&others).filter(|(a, b)| a != b).filter_map(|(a, _)| a.split_once(" = "));
+                out.extend(unlike.map(|(field, _)| format!("{name}.{field}")));
             }
         }
-        return String::new();
+        return out;
     }
 
     /// The parts that `other` does not have.
@@ -166,8 +165,6 @@ pub struct Program {
     pub idle: Mutex<Vec<Server>>,
 }
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
-
 impl Program {
     pub fn run(&self, plan: &Plan) -> Result<Run, String> {
         return self.run_with(plan, &self.input);
@@ -178,8 +175,7 @@ impl Program {
         let mut server = match idle {
             Some(server) => server,
             None => {
-                let dir = self.work.join(format!("server-{}", NEXT.fetch_add(1, Ordering::Relaxed)));
-                Server::start(&self.binary, &self.input.args, dir, self.coverage)?
+                Server::start(&self.binary, &self.input.args, self.coverage)?
             }
         };
         let raw = server.run(plan, self.turns, &input.stdin, self.timeout)?;
@@ -288,6 +284,6 @@ mod tests {
         let two = Outcome { exit: "0".into(), state: vec!["A { x = 2 }".into(), "B { y = 1 }".into()], ..Outcome::default() };
         assert_eq!(one.unlike(&two), "A { x = 1 }");
         assert_eq!(one.unlike(&one), "no failure");
-        assert_eq!(one.differing_field(&two), "A.x");
+        assert_eq!(one.differing_fields(&two), ["A.x"]);
     }
 }

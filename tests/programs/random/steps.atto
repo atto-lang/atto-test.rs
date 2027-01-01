@@ -1,0 +1,94 @@
+// What happens here is decided by the input: each line, such as "a3", sends one
+// message to one actor, and its number says what the receive does. Random input
+// therefore gives random little programs, without compiling each of them.
+define actor Leaf as
+  let int x = 1;
+  let int y = 0;
+  susp receive(ActorMail<int> mail): void using state.read, state.write {
+    val int code = mail.value;
+    if code == 1 do self.handle_state(critical-write |s| -> { s.x = s.x * 2 + 1; }); fi
+    if code == 2 do self.handle_state(critical-write |s| -> { s.y = s.y + 1; }); fi
+    if code == 3 do
+      val int before = self.handle_state(critical-read |s| -> s.x);
+      await process.sleep_async(5);
+      self.handle_state(critical-write |s| -> { s.x = before + 10; });
+    fi
+    if code == 4 do
+      await process.sleep_async(3);
+      val int seen = self.handle_state(critical-read |s| -> s.x);
+      self.handle_state(critical-write |s| -> { s.y = seen; });
+    fi
+    if code == 5 do
+      val int now = self.handle_state(critical-read |s| -> s.x);
+      self.handle_state(critical-write |s| -> { s.y = now + 100; });
+    fi
+  }
+end
+define actor Mid as
+  let ActorRef<Leaf> leaf;
+  let int z = 0;
+  init(ActorRef<Leaf> leaf): void using state.write {
+    self.handle_state(critical-write |s| -> { s.leaf = leaf; });
+  }
+  susp receive(ActorMail<int> mail): void using state.read, state.write {
+    val leaf = self.handle_state(critical-read |s| -> s.leaf);
+    val int code = mail.value;
+    if code == 1 do leaf.send(1); fi
+    if code == 2 do leaf.send(2); fi
+    if code == 3 do leaf.send(3); fi
+    if code == 4 do
+      await process.sleep_async(4);
+      leaf.send(4);
+    fi
+    if code == 5 do
+      leaf.send(1);
+      leaf.send(5);
+    fi
+    if code == 6 do stop! leaf; fi
+    if code == 7 do
+      val int before = self.handle_state(critical-read |s| -> s.z);
+      await process.sleep_async(3);
+      self.handle_state(critical-write |s| -> { s.z = before + 1; });
+      leaf.send(2);
+    fi
+    if code == 8 do
+      leaf.send(3);
+      await process.sleep_async(3);
+      leaf.send(1);
+    fi
+  }
+end
+pub susp fnc main(): int {
+  val leaf = spawn Leaf();
+  val a = spawn Mid(leaf);
+  val b = spawn Mid(leaf);
+  loop {
+    val next = readch stdio.in;
+    if next.is_err() do return 2; fi
+    val line = next.unwrap();
+    if line.is_none() do return 0; fi
+    val text = line.unwrap();
+    if text eq "l1" do leaf.send(1); fi
+    if text eq "l2" do leaf.send(2); fi
+    if text eq "l3" do leaf.send(3); fi
+    if text eq "l4" do leaf.send(4); fi
+    if text eq "l5" do leaf.send(5); fi
+    if text eq "a1" do a.send(1); fi
+    if text eq "a2" do a.send(2); fi
+    if text eq "a3" do a.send(3); fi
+    if text eq "a4" do a.send(4); fi
+    if text eq "a5" do a.send(5); fi
+    if text eq "a6" do a.send(6); fi
+    if text eq "a7" do a.send(7); fi
+    if text eq "a8" do a.send(8); fi
+    if text eq "b1" do b.send(1); fi
+    if text eq "b2" do b.send(2); fi
+    if text eq "b3" do b.send(3); fi
+    if text eq "b4" do b.send(4); fi
+    if text eq "b5" do b.send(5); fi
+    if text eq "b6" do b.send(6); fi
+    if text eq "b7" do b.send(7); fi
+    if text eq "b8" do b.send(8); fi
+  }
+  return 0;
+}

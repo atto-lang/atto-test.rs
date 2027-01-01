@@ -9,12 +9,15 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const LIMITS: Limits = Limits { schedules: 400, time: Duration::from_secs(60), jobs: 4, seed: 1, any_exit: false };
+const LIMITS: Limits = Limits { schedules: 20_000, time: Duration::from_secs(60), jobs: 4, seed: 1, any_exit: false };
 
-const PROGRAMS: [(&str, Option<(Class, &str)>); 12] = [
+const PROGRAMS: [(&str, Option<(Class, &str)>); 16] = [
+    ("racy/array-order", Some((Class::Order, "Log.lines"))),
+    ("safe/array-order", None),
     ("racy/deadlock", Some((Class::Deadlock, "waits for a value in channel"))),
     ("racy/last-writer", Some((Class::Order, "Cell.value"))),
     ("racy/lost-update", Some((Class::LostUpdate, "Account.balance"))),
+    ("racy/mailbox-overflow", Some((Class::Overflow, "Sink"))),
     ("racy/oversold", Some((Class::StaleDecision, "Seats.free"))),
     ("racy/send-after-stop", Some((Class::Shutdown, "Sink"))),
     ("racy/sleep-is-not-a-lock", Some((Class::Timing, "Worker.ready"))),
@@ -22,6 +25,7 @@ const PROGRAMS: [(&str, Option<(Class, &str)>); 12] = [
     ("safe/commuting-counter", None),
     ("safe/deadlock", None),
     ("safe/lost-update", None),
+    ("safe/mailbox-overflow", None),
     ("safe/oversold", None),
     ("safe/use-before-ready", None),
 ];
@@ -116,4 +120,52 @@ fn a_race_that_needs_the_right_input_is_found() {
         .map(|finding| finding.key.class)
         .collect();
     assert!(races.contains(&Class::LostUpdate), "{races:?}");
+}
+
+/// Little programs nobody thought about. When the exploration says that it saw
+/// everything, random orders must not come out any other way.
+///
+/// ATTO_RACE_SECONDS and ATTO_RACE_SEED choose how long and which ones.
+#[test]
+#[ignore = "needs ATTO_COMPILER and ATTO_RUNTIME_DIR"]
+fn random_programs_have_no_results_that_the_exploration_misses() {
+    let setting = |name: &str, otherwise: u64| std::env::var(name).ok().and_then(|text| text.parse().ok()).unwrap_or(otherwise);
+    let (time, first) = (Duration::from_secs(setting("ATTO_RACE_SECONDS", 30)), setting("ATTO_RACE_SEED", 1));
+    let tools = Toolchain::find(Wanted::default()).unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let program = program(&tools, "random/steps", work.path());
+    let started = std::time::Instant::now();
+    let (mut complete, mut racy, mut stopped, mut wrong) = (0, 0, 0, Vec::new());
+    for seed in first.. {
+        if started.elapsed() > time {
+            break;
+        }
+        let pick = |at: u64, n: u64| super::order::hash(&[seed, at]) % n;
+        let lines = (0..2 + pick(0, 3)).map(|at| match pick(at * 2 + 1, 11) {
+            0..=2 => format!("l{}\n", 1 + pick(at * 2 + 2, 5)),
+            3..=6 => format!("a{}\n", 1 + pick(at * 2 + 2, 8)),
+            _ => format!("b{}\n", 1 + pick(at * 2 + 2, 8)),
+        });
+        let input = Input { args: Vec::new(), stdin: lines.collect::<String>().into_bytes() };
+        let limits = Limits { schedules: 20_000, time: Duration::from_secs(15), ..LIMITS };
+        let result = super::explore::explore_with(&program, &input, limits).unwrap();
+        if !result.exhaustive {
+            stopped += 1;
+            continue;
+        }
+        complete += 1;
+        racy += usize::from(result.seen.len() > 1);
+        assert_eq!(result.seen.len() > 1, !result.findings.is_empty(), "{:?}", String::from_utf8_lossy(&input.stdin));
+        let seeds: Vec<u64> = (1..=150).collect();
+        let random = parallel(4, &seeds, |seed| program.run_with(&Plan { picks: Vec::new(), seed: Some(*seed) }, &input).unwrap().outcome);
+        for (at, outcome) in random.into_iter().enumerate() {
+            if !result.seen.contains(&outcome) {
+                wrong.push(format!("{:?} with random:{} after {} runs: {outcome:?}", String::from_utf8_lossy(&input.stdin), at + 1, result.runs));
+                break;
+            }
+        }
+    }
+    eprintln!("{complete} programs explored completely, {racy} of them with races; {stopped} were too big");
+    assert!(wrong.is_empty(), "{} programs: {:#?}", wrong.len(), &wrong[..wrong.len().min(5)]);
+    assert!(complete >= 5, "too few programs to say anything");
 }

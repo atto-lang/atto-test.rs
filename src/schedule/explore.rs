@@ -1,6 +1,7 @@
 //! Runs a program in different orders until every order that can matter was
 //! seen or the budget is used, and compares what comes out.
 
+use super::cover::Cover;
 use super::order::{hash, Cause, Order, Race};
 use super::pattern::{overlaps, Kind, Overlap};
 use super::run::{Input, Outcome, Plan, Program, Run};
@@ -54,6 +55,7 @@ pub struct Key {
     pub subject: String,
 }
 
+#[derive(Clone)]
 struct Node {
     plan: Plan,
     text: u64,
@@ -65,6 +67,9 @@ struct Node {
     /// The run it changes one order of, and that order.
     parent: Option<(usize, Key)>,
 }
+
+/// A plan to run, and the run it changes one order of.
+type Next = (Plan, Option<(usize, Key)>);
 
 #[derive(Clone, Debug)]
 pub struct Finding {
@@ -87,6 +92,8 @@ pub struct Exploration {
     pub findings: Vec<Finding>,
     /// Why the result covers less than it could.
     pub limits: BTreeSet<String>,
+    /// Runs that failed to run as asked, so that nothing follows from them.
+    pub unusable: usize,
     pub elapsed: Duration,
 }
 
@@ -107,6 +114,16 @@ pub fn parallel<T: Sync, R: Send>(jobs: usize, items: &[T], work: impl Fn(&T) ->
     return out.into_inner().expect("worker").into_iter().flatten().collect();
 }
 
+/// A clean result means nothing if the runtime ran some other order than the
+/// one it was asked for.
+fn followed(plan: &Plan, trace: &Trace) -> Result<(), String> {
+    let same = |(step, lane): &(u64, i64)| trace.turns.get(*step as usize).is_some_and(|turn| turn.lane == *lane);
+    if plan.picks.iter().all(same) {
+        return Ok(());
+    }
+    return Err("the program did not run in the order it was asked to; does it depend on time, files or the network?".into());
+}
+
 pub fn explore(program: &Program, limits: Limits) -> Result<Exploration, String> {
     return explore_with(program, &program.input, limits);
 }
@@ -120,14 +137,14 @@ pub fn explore_with(program: &Program, input: &Input, limits: Limits) -> Result<
     let mut seen: HashSet<Plan> = HashSet::from([Plan::default()]);
     // By the number of choices that differ from the default order, so that the
     // first run that shows something is also a short explanation of it.
-    let mut queue: BTreeMap<usize, VecDeque<(Plan, Option<(usize, Key)>)>> = BTreeMap::new();
+    let mut queue: BTreeMap<usize, VecDeque<Next>> = BTreeMap::new();
+    let mut cover = Cover::default();
     queue.entry(0).or_default().push_back((Plan::default(), None));
     let mut wave = 0u64;
-    let mut errors = 0;
     loop {
         let waiting: usize = queue.values().map(VecDeque::len).sum();
         let left = limits.schedules.saturating_sub(out.runs);
-        if waiting == 0 {
+        if waiting == 0 && cover.is_done() {
             break;
         }
         if left == 0 || started.elapsed() >= limits.time {
@@ -153,19 +170,31 @@ pub fn explore_with(program: &Program, input: &Input, limits: Limits) -> Result<
                 }
             }
         }
+        while plans.len() < size {
+            let Some(plan) = cover.next() else { break };
+            seen.insert(plan.clone());
+            plans.push((plan, None));
+        }
+        if plans.is_empty() {
+            break;
+        }
         wave += 1;
-        let results = parallel(limits.jobs, &plans, |(plan, _)| program.run_with(plan, input).map(|run| study(&run)));
+        let results = parallel(limits.jobs, &plans, |(plan, _)| {
+            let run = program.run_with(plan, input)?;
+            followed(plan, &run.trace)?;
+            return Ok((study(&run), run.trace));
+        });
         for ((plan, parent), result) in plans.into_iter().zip(results) {
             out.runs += 1;
-            let study = match result {
-                Ok(study) => study,
+            let (study, trace) = match result {
+                Ok(done) => done,
                 Err(error) if nodes.is_empty() => return Err(error),
                 Err(error) => {
-                    errors += 1;
+                    out.unusable += 1;
                     out.exhaustive = false;
-                    out.limits.insert(error);
-                    if errors > 8 {
-                        return Err("too many runs could not be used".into());
+                    out.limits.insert(error.clone());
+                    if out.unusable > 8 {
+                        return Err(format!("too many runs could not be used: {error}"));
                     }
                     continue;
                 }
@@ -187,6 +216,10 @@ pub fn explore_with(program: &Program, input: &Input, limits: Limits) -> Result<
                 random.push(node);
                 continue;
             }
+            if out.exhaustive && !cover.add(&node.plan, &trace) {
+                out.exhaustive = false;
+                out.limits.insert("a run was too long to be sure that nothing is left".into());
+            }
             for (step, lane, key) in study.next.into_iter().filter(|_| new) {
                 let mut picks: Vec<_> = node.plan.picks.iter().copied().filter(|pick| pick.0 < step).collect();
                 picks.push((step, lane));
@@ -199,14 +232,22 @@ pub fn explore_with(program: &Program, input: &Input, limits: Limits) -> Result<
         }
     }
     out.orders = classes.len();
-    let mut known: BTreeSet<Outcome> = nodes.iter().map(|node| node.outcome.clone()).collect();
+    // A chain of runs that differ in one order each leads to some of them. The
+    // others were found by chance or by the complete search.
+    let mut chained: Vec<bool> = Vec::with_capacity(nodes.len());
+    for (at, node) in nodes.iter().enumerate() {
+        chained.push(at == 0 || node.parent.as_ref().is_some_and(|(parent, _)| chained[*parent]));
+    }
+    let mut known: BTreeSet<Outcome> = BTreeSet::new();
+    for (node, chained) in nodes.iter().zip(&chained) {
+        if *chained { known.insert(node.outcome.clone()); } else { random.push(node.clone()); }
+    }
     for node in random {
         if known.insert(node.outcome.clone()) {
-            // Only the random orders reached this: write it as few choices.
-            if let Some(node) = shrink(program, input, &node)? {
-                let key = Key { class: Class::Order, subject: String::new() };
-                nodes.push(Node { parent: Some((0, key)), ..node });
-            }
+            // Write it as few choices, or else as it is: it is a result too.
+            let node = shrink(program, input, &node)?.unwrap_or(node);
+            let key = Key { class: Class::Order, subject: String::new() };
+            nodes.push(Node { parent: Some((0, key)), ..node });
         }
     }
     out.seen = known;
@@ -409,10 +450,14 @@ fn judge(nodes: &[Node], any_exit: bool) -> Vec<Finding> {
                     Key { class: Class::Deadlock, subject: bad.waits.clone() }
                 } else if let Some(overlap) = bad.overlaps.difference(&good.overlaps).next().or(bad.overlaps.first()) {
                     overlap.clone()
-                } else if key.subject.is_empty() {
-                    Key { class: key.class, subject: bad.outcome.differing_field(&good.outcome) }
                 } else {
-                    key.clone()
+                    // The field that two turns both use need not be the one that
+                    // comes out different. Name that one if it is of the same actor.
+                    let fields = bad.outcome.differing_fields(&good.outcome);
+                    let near = |field: &&String| key.subject.is_empty() || field.split('.').next() == key.subject.split('.').next();
+                    let named = key.subject.is_empty() || key.subject.contains('.');
+                    let better = fields.iter().find(near).filter(|_| named && !fields.contains(&key.subject));
+                    Key { class: key.class, subject: better.unwrap_or(&key.subject).clone() }
                 };
                 add(&mut found, key, bad, Some(good));
             }
@@ -441,4 +486,17 @@ fn judge(nodes: &[Node], any_exit: bool) -> Vec<Finding> {
         })
     });
     return found.into_values().collect();
+}
+
+#[cfg(test)]
+mod follow_tests {
+    use super::*;
+
+    #[test]
+    fn a_runtime_that_ignores_the_chosen_order_is_noticed() {
+        let trace = Trace::parse("atto-schedule 1\nD 0 M 0\nD 2 A 1 2\nD 1 A 1\n").unwrap();
+        for (plan, ok) in [("default", true), ("1:2", true), ("1:2,2:1", true), ("1:1", false), ("1:2,3:1", false), ("random:4", true)] {
+            assert_eq!(followed(&Plan::parse(plan).unwrap(), &trace).is_ok(), ok, "{plan}");
+        }
+    }
 }

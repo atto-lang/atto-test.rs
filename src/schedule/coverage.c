@@ -1,6 +1,6 @@
-/* Linked into programs that `atto test --fuzz` runs. The runner names a file
- * in ATTO_FUZZ_COVERAGE; it holds hit counts of edges, then the place and the
- * operands of the last comparisons. A shared mapping keeps them when the program aborts. */
+/* Linked into programs that `atto test --fuzz` runs. The runner names shared
+ * memory in ATTO_FUZZ_COVERAGE (OFFSET:NAME). It keeps hit counts of edges there,
+ * then the place and the operands of the last comparisons, also if the program aborts. */
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -19,12 +19,15 @@ static uint32_t guards;
 void __sanitizer_cov_trace_pc_guard_init(uint32_t *start, uint32_t *stop) {
     if (start == stop || *start) return;
     for (uint32_t *at = start; at < stop; ++at) *at = guards++ % (EDGES - 1) + 1;
-    const char *path = getenv("ATTO_FUZZ_COVERAGE");
-    if (map || !path) return;
-    const int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-    if (fd < 0 || ftruncate(fd, sizeof *map) != 0) return;
-    void *at = mmap(NULL, sizeof *map, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    if (at != MAP_FAILED) map = at;
+    const char *place = getenv("ATTO_FUZZ_COVERAGE");
+    if (map || !place) return;
+    char *path;
+    const size_t offset = strtoul(place, &path, 10);
+    if (*path != ':') return;
+    const int fd = shm_open(path + 1, O_RDWR, 0);
+    if (fd < 0) return;
+    char *at = mmap(NULL, offset + sizeof *map, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (at != MAP_FAILED) map = (struct map *)(at + offset);
     close(fd);
 }
 void __sanitizer_cov_trace_pc_guard(uint32_t *guard) {

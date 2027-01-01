@@ -1,6 +1,7 @@
 //! `atto test --race FILE.atto` and `atto test --fuzz FILE.atto`: compiled
 //! programs, run in chosen orders and with chosen input.
 
+mod cover;
 mod explore;
 mod fuzz;
 mod order;
@@ -75,7 +76,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
         files: Vec::new(),
         wanted: Wanted::default(),
         schedule: None,
-        limits: Limits { schedules: 2000, time: Duration::from_secs(30), jobs: (cores / 2).clamp(1, 8), seed: 1, any_exit: false },
+        limits: Limits { schedules: 50_000, time: Duration::from_secs(30), jobs: (cores / 2).clamp(1, 8), seed: 1, any_exit: false },
         timeout: Duration::from_secs(20),
         turns: 20000,
         input: Input::default(),
@@ -186,7 +187,8 @@ impl Tested {
         if self.findings.iter().any(|one| !one.allowed) {
             return 1;
         }
-        return i32::from(self.result.is_err()) * 2;
+        let unusable = self.result.as_ref().map_or(true, |result| result.unusable > 0);
+        return i32::from(unusable) * 2;
     }
 }
 
@@ -236,7 +238,7 @@ fn command(args: &[OsString]) -> Result<i32, String> {
         (true, false) => "fuzz",
         _ => "race",
     };
-    let json = document(mode, &tools, &tested);
+    let json = document(mode, &options, &tools, &tested);
     if options.json {
         println!("{json}");
     }
@@ -349,6 +351,7 @@ fn fuzzed(options: &Options, file: &Path, program: Result<Program, String>) -> R
             let limits = Limits { schedules, time: left.max(Duration::from_secs(1)), any_exit: true, ..options.limits };
             let explored = explore::explore(&one, limits)?;
             all.runs += explored.runs;
+            all.unusable += explored.unusable;
             all.orders += explored.orders;
             all.seen.extend(explored.seen);
             all.limits.extend(explored.limits);
@@ -397,7 +400,7 @@ fn summary(options: &Options, tools: &Toolchain, one: &Tested) -> String {
     match &one.result {
         Err(error) => out += &format!("INCONCLUSIVE {file}: {error}\n"),
         Ok(result) if one.fuzzed.is_some() => {
-            let word = if one.code() == 0 { "ok  " } else { "FAIL" };
+            let word = ["ok  ", "FAIL", "INCONCLUSIVE"][one.code() as usize];
             let found = one.fuzzed.as_ref().expect("checked");
             let edges = found.edges.map_or("no edge coverage with this compiler".into(), |edges| format!("{edges} edges"));
             out += &format!("{word} {file}: {} inputs, {} kept, {edges}, {:.1}s", found.cases, found.corpus.len(), result.elapsed.as_secs_f64());
@@ -407,7 +410,7 @@ fn summary(options: &Options, tools: &Toolchain, one: &Tested) -> String {
             out += "\n";
         }
         Ok(result) => {
-            let word = if one.code() == 0 { "ok  " } else { "FAIL" };
+            let word = ["ok  ", "FAIL", "INCONCLUSIVE"][one.code() as usize];
             let scope = if result.exhaustive { "every order that can matter".to_owned() } else { format!("{} different orders", result.orders) };
             let count = one.findings.iter().filter(|finding| !finding.allowed).count();
             out += &format!(
@@ -446,8 +449,19 @@ fn replay(options: &Options, program: &Program, plan: &Plan) -> Result<i32, Stri
     return Ok(i32::from(run.outcome.failed()));
 }
 
-fn document(mode: &str, tools: &Toolchain, tested: &[Tested]) -> String {
+/// Relative to the root when the file is inside it, as atto-index names files.
+fn named(root: &Path, file: &Path) -> String {
+    let inside = match (root.canonicalize(), file.canonicalize()) {
+        (Ok(root), Ok(file)) => file.strip_prefix(&root).ok().map(Path::to_path_buf),
+        _ => None,
+    };
+    return inside.as_deref().unwrap_or(file).display().to_string();
+}
+
+fn document(mode: &str, options: &Options, tools: &Toolchain, tested: &[Tested]) -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+    let args: Vec<String> = options.input.args.iter().map(|arg| report::quote(arg)).collect();
+    let input = format!("\"arguments\":[{}],\"stdin\":{}", args.join(","), report::quote(&String::from_utf8_lossy(&options.input.stdin)));
     let programs: Vec<String> = tested
         .iter()
         .map(|one| {
@@ -461,9 +475,9 @@ fn document(mode: &str, tools: &Toolchain, tested: &[Tested]) -> String {
             };
             let findings: Vec<String> = one.findings.iter().map(report::finding_json).collect();
             format!(
-                "{{\"path\":{},\"sha256\":\"{}\",\"status\":\"{status}\",\"runs\":{runs},\"orders\":{orders},\"outcomes\":{outcomes},\
+                "{{\"path\":{},\"sha256\":\"{}\",{input},\"status\":\"{status}\",\"runs\":{runs},\"orders\":{orders},\"outcomes\":{outcomes},\
                  \"exhaustive\":{exhaustive},\"elapsed_ms\":{elapsed},\"limits\":[{}],\"findings\":[{}]}}",
-                report::quote(&one.file.display().to_string()),
+                report::quote(&named(&options.root, &one.file)),
                 one.digest,
                 limits.join(","),
                 findings.join(",")

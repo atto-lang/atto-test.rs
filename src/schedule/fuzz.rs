@@ -272,7 +272,7 @@ fn shrink(program: &Program, found: Failure, jobs: usize) -> Failure {
     let mut best = found.clone();
     let improve = |best: &mut Failure, options: Vec<Vec<u8>>| {
         // In the order of the options, so the answer is the same every time.
-        let results = parallel(jobs, &options, &fails);
+        let results = parallel(jobs, &options, fails);
         let hit = options.into_iter().zip(results).find_map(|(input, plan)| plan.map(|plan| (input, plan)));
         return hit.map(|(input, plan)| {
             best.input = input;

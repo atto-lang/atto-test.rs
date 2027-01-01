@@ -373,6 +373,13 @@ pub fn run(mut args: Vec<OsString>, core_launcher: bool) -> i32 {
             r#"usage: atto test [--root DIR] [--effects [--effects-strict] [--file SOURCE]...]
        atto test --audit [--audit-file SOURCE] [--fail-on SEVERITY] [--audit-format text|json]
        atto test --security | --anti-patterns
+       atto test --race FILE.atto...          run compiled programs in every order that matters
+       atto test --fuzz FILE.atto...          search for an input that makes them fail
+       atto test --fuzz --race FILE.atto...   search inputs and orders together
+           [--root DIR] [--compiler PATH] [--runtime DIR] [--budget SECONDS] [--jobs N]
+           [--max-schedules N] [--timeout SECONDS] [--turns N] [--seed N] [--cases N]
+           [--schedule default|random:SEED|STEP:LANE,...] [--stdin FILE] [--corpus DIR]
+           [--report PATH] [--json] [--no-index] [-- PROGRAM ARGS...]
        atto test --fuzz [--fuzz-profile basic|security] [--seed N] [--cases N] [--timeout SECONDS]
        atto test --race --trace OFFLINE.jsonl
        atto test --race --logical --model MODEL.json [--max-schedules N]
@@ -380,7 +387,9 @@ pub fn run(mut args: Vec<OsString>, core_launcher: bool) -> i32 {
        atto test --race --deadlock --trace OFFLINE.jsonl
 
 All current CLI engines are Rust-only; no Python fallback.
-Uninstrumented runtime --race/--deadlock are inconclusive (exit 2).
+--race and --fuzz with .atto files need a compiler (ATTO_COMPILER) and the
+native runtime source (ATTO_RUNTIME_DIR); see docs/SCHEDULE_RACES_V1.md.
+Without .atto files, --race/--deadlock without evidence are inconclusive (exit 2).
 --logical is a bounded Rust host model, not a runtime scheduling proof.
 Exit 0: scoped observed pass; 1: finding/failure; 2: invalid/inconclusive."#
         );

@@ -82,11 +82,14 @@ pub struct Field {
 pub struct ActorType {
     pub name: String,
     pub fields: Vec<Field>,
+    /// How many messages its mailbox holds, if the runtime says so.
+    pub mailbox: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Actor {
     pub ty: u64,
+    pub lane: i64,
     pub serial: bool,
 }
 
@@ -140,8 +143,13 @@ impl Trace {
         if tag == "n" {
             let mut parts = rest.splitn(3, ' ');
             let ty = parts.next()?.parse().ok()?;
-            if parts.next()? == "state" {
-                self.types.entry(ty).or_default().fields = fields(parts.next().unwrap_or(""));
+            let what = parts.next()?;
+            let text = parts.next().unwrap_or("");
+            let about = self.types.entry(ty).or_default();
+            match what {
+                "state" => about.fields = fields(text),
+                "mailbox" => about.mailbox = Some(text.parse().ok()?),
+                _ => {}
             }
             return Some(());
         }
@@ -186,7 +194,7 @@ impl Trace {
         let event = match tag {
             "A" => {
                 let actor = word(0)?;
-                let info = Actor { ty: words.get(3)?.parse().ok()?, serial: word(4)? != 0 };
+                let info = Actor { ty: words.get(3)?.parse().ok()?, lane: word(1)?, serial: word(4)? != 0 };
                 self.actors.insert(actor, info);
                 Event::Spawn { frame: word(2)?, actor }
             }
@@ -235,6 +243,26 @@ impl Trace {
             .get(&actor)
             .and_then(|info| self.types.get(&info.ty))
             .map_or("actor", |ty| ty.name.as_str());
+    }
+
+    /// Actors that got more messages than their mailbox holds at once.
+    pub fn tight_mailboxes(&self) -> Vec<i64> {
+        let mut sent: BTreeMap<i64, usize> = BTreeMap::new();
+        for event in self.turns.iter().flat_map(|turn| &turn.events) {
+            if let Event::Send { actor, .. } = event {
+                *sent.entry(*actor).or_default() += 1;
+            }
+        }
+        return sent.into_iter().filter(|(actor, sent)| self.mailbox(*actor).is_some_and(|most| *sent > most)).map(|one| one.0).collect();
+    }
+
+    /// The scheduler lane of an actor.
+    pub fn lane(&self, actor: i64) -> i64 {
+        return self.actors.get(&actor).map_or(MAIN, |info| info.lane);
+    }
+
+    pub fn mailbox(&self, actor: i64) -> Option<usize> {
+        return self.types.get(&self.actors.get(&actor)?.ty)?.mailbox;
     }
 
     pub fn field(&self, actor: i64, field: usize) -> Option<&Field> {

@@ -1,5 +1,9 @@
 # AttoLang trusted race-evidence v1 — admission contract (proposed)
 
+The detector that exists today is described in [SCHEDULE_RACES_V1.md](SCHEDULE_RACES_V1.md).
+It tests programs you trust. This page is about a stronger promise: a verdict that
+holds even if the program tries to fool the test.
+
 Status: **not implemented end-to-end**. This is a cross-backend design gate,
 not a claim that `atto test --race` currently certifies race freedom.
 The Rust CLI must use exit 2 (inconclusive) until every relevant requirement

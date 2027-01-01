@@ -80,6 +80,15 @@ struct Touch {
     opaque: bool,
 }
 
+/// A mailbox that could overflow: the turns that put a message into it and the
+/// turns that took one out, once for each message.
+#[derive(Clone, Debug, Default)]
+struct Inbox {
+    limit: usize,
+    sent: Vec<usize>,
+    taken: Vec<usize>,
+}
+
 pub struct Order<'a> {
     trace: &'a Trace,
     causal: Vec<Bits>,
@@ -93,6 +102,8 @@ pub struct Order<'a> {
     /// Turns that go on after a sleep, by the time step that ended the sleep.
     woken: BTreeMap<usize, Vec<usize>>,
     handled: HashMap<Mail, i64>,
+    /// Only of actors that got more messages than fit at once.
+    inboxes: BTreeMap<i64, Inbox>,
     pub races: Vec<Race>,
     /// Equal for runs that differ only in the order of independent turns.
     pub class: u64,
@@ -111,6 +122,24 @@ fn text_hash(text: &str) -> u64 {
     return text.bytes().fold(7, |sum, byte| mix(sum ^ u64::from(byte)));
 }
 
+fn inboxes(trace: &Trace) -> BTreeMap<i64, Inbox> {
+    let mut out: BTreeMap<i64, Inbox> = BTreeMap::new();
+    for (at, turn) in trace.turns.iter().enumerate() {
+        for event in &turn.events {
+            match *event {
+                Event::Deliver { actor, .. } | Event::Send { actor, code: 1, .. } => out.entry(actor).or_default().sent.push(at),
+                Event::Begin { actor, role: Role::Receive, .. } => out.entry(actor).or_default().taken.push(at),
+                _ => {}
+            }
+        }
+    }
+    out.retain(|actor, inbox| {
+        inbox.limit = trace.mailbox(*actor).unwrap_or(usize::MAX / 2);
+        return inbox.sent.len() > inbox.limit;
+    });
+    return out;
+}
+
 impl<'a> Order<'a> {
     /// None when the run is too long to analyze.
     pub fn new(trace: &'a Trace) -> Option<Self> {
@@ -127,6 +156,7 @@ impl<'a> Order<'a> {
             frames: HashMap::new(),
             woken: BTreeMap::new(),
             handled: HashMap::new(),
+            inboxes: inboxes(trace),
             races: Vec::new(),
             class: 0,
         };
@@ -394,7 +424,23 @@ impl<'a> Order<'a> {
                 }
             }
         }
+        if let Some(actor) = self.overflows_without(first, second) {
+            return Some(Cause::Full { actor });
+        }
         return a.conflict(b, self.trace);
+    }
+
+    /// The actor whose mailbox would have been full for a send of `second` if
+    /// the receive that `first` began had not taken its message out yet.
+    fn overflows_without(&self, first: usize, second: usize) -> Option<i64> {
+        return self.inboxes.iter().find_map(|(actor, inbox)| {
+            if inbox.taken.binary_search(&first).is_err() || inbox.sent.binary_search(&second).is_err() {
+                return None;
+            }
+            let sent = inbox.sent.partition_point(|turn| *turn <= second);
+            let taken = inbox.taken.partition_point(|turn| *turn < first);
+            return (sent > inbox.limit + taken).then_some(*actor);
+        });
     }
 
     /// Whether it can matter which of two messages to one actor is first.
@@ -602,5 +648,28 @@ impl Touch {
         return one_way(self, other)
             .or_else(|| one_way(other, self))
             .or_else(|| self.channels.intersection(&other.channels).next().map(|id| Cause::Channel { channel: *id }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two senders of two messages each to a mailbox of three. Turn 3 takes
+    /// one out, so everything fits, but only just.
+    const TIGHT: &str = "atto-schedule 1\nN 1 Sink\nn 1 mailbox 3\nD 0 M 0\nA 1 1 0 1 1\nA 2 2 0 2 2\nA 3 3 0 3 3\n\
+        L 0 1\nD 2 A 2 3\nB 20 2 1 0 0\nS 20 1 0 0 0\nS 20 1 1 1 0\nP 1 0\nP 1 1\nE 20 1\n\
+        D 1 A 1 3\nB 10 1 1 0 0\nE 10 1\nD 3 A 1 3\nB 30 3 1 0 0\nS 30 1 2 0 0\nS 30 1 3 1 0\nP 1 2\nP 1 3\nE 30 1\n\
+        D 1 A 1\nB 11 1 1 1 1\nE 11 1\n";
+
+    #[test]
+    fn a_send_that_only_just_fits_races_with_the_receive_that_made_room() {
+        let full = |text: &str| -> Vec<(usize, usize)> {
+            let trace = Trace::parse(text).unwrap();
+            let order = Order::new(&trace).unwrap();
+            order.races.iter().filter(|race| matches!(race.cause, Cause::Full { actor: 1 })).map(|race| (race.first, race.second)).collect()
+        };
+        assert_eq!(full(TIGHT), [(2, 3)]);
+        assert!(full(&TIGHT.replace("mailbox 3", "mailbox 4")).is_empty());
     }
 }
