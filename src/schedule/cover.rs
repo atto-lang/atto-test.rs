@@ -277,10 +277,8 @@ impl Cover {
             let mut parts = vec![sum, clock as u64];
             parts.extend(lanes.iter().map(|lane| *lane as u64));
             points.push(hash(&parts));
-            if t == n {
-                break;
-            }
-            let touches = feet[t].touches();
+            let Some(foot) = feet.get(t) else { break };
+            let touches = foot.touches();
             let mut before = vec![trace.turns[t].lane as u64];
             for (touch, on) in &touches {
                 for other in touch.against(tight.contains(on)) {
