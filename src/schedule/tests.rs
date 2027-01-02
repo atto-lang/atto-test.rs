@@ -6,7 +6,8 @@ use super::explore::{explore, parallel, Class, Limits};
 use super::pattern::{overlaps, Kind};
 use super::run::{Input, Outcome, Plan, Program};
 use super::toolchain::{Toolchain, Wanted};
-use std::collections::BTreeSet;
+use super::trace::{Event, Trace, MAIN};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -196,6 +197,92 @@ fn a_plan_means_one_run_when_cleanup_hangs() {
             );
             assert_eq!(runs[0].trace.stopped, None, "{name}: plan {seed}");
         }
+    }
+}
+
+/// What is wrong with the lives of the frames in a complete trace: a receive, a
+/// hook or a task begins once, then acts, then ends once, and does nothing more.
+fn bad_life(trace: &Trace) -> Option<String> {
+    let mut alive: BTreeMap<i64, bool> = BTreeMap::new();
+    for event in trace.turns.iter().flat_map(|turn| &turn.events) {
+        let begun = match event {
+            Event::Begin { frame, .. } => Some(*frame),
+            Event::Task { task, .. } => Some(*task),
+            _ => None,
+        };
+        if begun.is_some_and(|frame| alive.insert(frame, true).is_some()) {
+            return Some(format!("begins twice: {event:?}"));
+        }
+        let Some(frame) = event.frame().filter(|frame| *frame != MAIN) else {
+            continue;
+        };
+        match alive.get(&frame) {
+            None => return Some(format!("{frame} acts before it begins: {event:?}")),
+            Some(false) => return Some(format!("{frame} acts after its end: {event:?}")),
+            Some(true) => {}
+        }
+        if matches!(event, Event::End { .. } | Event::TaskEnd { .. }) {
+            alive.insert(frame, false);
+        }
+    }
+    let left = alive.into_iter().find(|(_, alive)| *alive);
+    return left.map(|(frame, _)| format!("{frame} never ends"));
+}
+
+#[test]
+#[ignore = "needs ATTO_COMPILER and ATTO_RUNTIME_DIR"]
+fn everything_that_begins_ends_once() {
+    let tools = Toolchain::find(Wanted::default()).unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let ends = [
+        "end/main-fails",
+        "end/slow-cleanup",
+        "end/throw-during-cleanup",
+        "end/cleanup-hangs",
+        "end/cleanup-waits-forever",
+        "end/polls",
+    ];
+    let names: Vec<&str> = PROGRAMS.iter().map(|one| one.0).chain(ends).collect();
+    parallel(3, &names, |name| {
+        let program = program(&tools, name, work.path());
+        // In some orders main ends before anything else has begun.
+        let mut began = false;
+        for seed in 0..60 {
+            let plan = Plan {
+                picks: Vec::new(),
+                seed: (seed > 0).then_some(seed),
+            };
+            let trace = program.run(&plan).unwrap().trace;
+            let mut events = trace.turns.iter().flat_map(|turn| &turn.events);
+            let begins = |event| matches!(event, &Event::Begin { .. } | &Event::Task { .. });
+            began |= events.any(begins);
+            // A run that was stopped in the middle leaves some of them open.
+            if trace.stopped.is_none() {
+                assert_eq!(bad_life(&trace), None, "{name}: plan {seed}");
+            }
+        }
+        assert!(began, "{name}: nothing began");
+    });
+}
+
+#[test]
+fn a_life_that_makes_no_sense_is_noticed() {
+    let trace = |events: &str| {
+        let text = format!("atto-schedule 1\nD 1 A 1\n{events}");
+        return Trace::parse(&text).unwrap();
+    };
+    for (events, wrong) in [
+        ("B 5 1 1 1\nW 5 0 3\nE 5 1\n", ""),
+        ("B 5 1 1 1\nE 5 2\nE 5 1\n", "after its end"),
+        ("B 5 1 1 1\nE 5 1\nW 5 0 3\n", "after its end"),
+        ("W 5 0 3\nB 5 1 1 1\nE 5 1\n", "before it begins"),
+        ("B 5 1 1 1\nB 5 1 1 2\nE 5 1\n", "begins twice"),
+        ("B 5 1 1 1\nT 5 6\nE 5 1\n", "6 never ends"),
+        ("T 0 6\nJ 6\nJ 6\n", "after its end"),
+    ] {
+        let found = bad_life(&trace(events)).unwrap_or_default();
+        assert_eq!(found.is_empty(), wrong.is_empty(), "{events}: {found}");
+        assert!(found.contains(wrong), "{events}: {found}");
     }
 }
 
