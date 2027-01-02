@@ -1,0 +1,22 @@
+// Two writers send to one printer, so its two lines come in either order.
+define actor Printer as
+  receive(ActorMail<int> mail): void { stdio.println("\"" + to_string(mail.value) + "\""); }
+end
+define actor Writer as
+  state { let ActorRef<Printer> target; }
+  init(ActorRef<Printer> target): void using state.write {
+    self.handle_state(critical-write |s| -> { s.target = target; });
+  }
+  receive(ActorMail<int> mail): void using state.read {
+    val target = self.handle_state(critical-read |s| -> s.target);
+    target.send(mail.value);
+  }
+end
+pub fnc main(): int {
+  val printer = spawn Printer();
+  val one = spawn Writer(printer);
+  val two = spawn Writer(printer);
+  one.send(1);
+  two.send(2);
+  return 3;
+}

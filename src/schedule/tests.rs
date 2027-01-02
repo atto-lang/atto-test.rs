@@ -2,7 +2,7 @@
 //!
 //!   ATTO_COMPILER=... ATTO_RUNTIME_DIR=... cargo test --lib schedule::tests -- --ignored
 
-use super::explore::{explore, parallel, Class, Limits};
+use super::explore::{explore, parallel, Class, Exploration, Limits};
 use super::pattern::{overlaps, Kind};
 use super::run::{Input, Outcome, Plan, Program};
 use super::toolchain::{Toolchain, Wanted};
@@ -151,6 +151,35 @@ fn planted_races_are_found_and_fixed_programs_pass() {
         let varies = expected.is_some() && !name.contains("reentrant");
         assert_eq!(varies, result.seen.len() > 1, "{name}");
     });
+}
+
+#[test]
+#[ignore = "needs ATTO_COMPILER and ATTO_RUNTIME_DIR"]
+fn every_printed_text_is_kept_with_its_order() {
+    let tools = Toolchain::find(Wanted::default()).unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let program = program(&tools, "printed/two-orders", work.path());
+    let result = explore(&program, LIMITS).unwrap();
+    assert_eq!(
+        super::printed(&result),
+        r#"atto-printed/1 every
+"\"1\"\n\"2\"\n" 3
+"\"2\"\n\"1\"\n" 3
+"#
+    );
+}
+
+#[test]
+fn printed_texts_say_whether_the_search_was_finished() {
+    let mut result = Exploration::default();
+    assert_eq!(super::printed(&result), "atto-printed/1 some\n");
+    result.exhaustive = true;
+    result.printed.insert(("deadlock".into(), String::new()));
+    result.printed.insert(("0".into(), "a\\b\tc\n".into()));
+    assert_eq!(
+        super::printed(&result),
+        "atto-printed/1 every\n\"a\\\\b\\u0009c\\n\" 0\n\"\" deadlock\n"
+    );
 }
 
 /// Receives wait when main fails, or when another receive throws. They are cut
