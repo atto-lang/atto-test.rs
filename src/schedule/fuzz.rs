@@ -74,19 +74,41 @@ fn apart(a: i64, b: i64) -> u64 {
 pub fn features(run: &Run) -> Vec<u64> {
     let mut out: Vec<u64> = Vec::new();
     if let Some(map) = &run.coverage {
-        out.extend(map[..EDGES].iter().enumerate().filter(|(_, hits)| **hits != 0).map(|(edge, hits)| hash(&[1, edge as u64, bucket((*hits).into())])));
+        out.extend(
+            map[..EDGES]
+                .iter()
+                .enumerate()
+                .filter(|(_, hits)| **hits != 0)
+                .map(|(edge, hits)| hash(&[1, edge as u64, bucket((*hits).into())])),
+        );
     }
     // Getting closer to an equality is progress, even on the same path.
-    out.extend(compared(run).into_iter().map(|(place, a, b)| hash(&[10, place as u64, apart(a, b)])));
+    out.extend(
+        compared(run)
+            .into_iter()
+            .map(|(place, a, b)| hash(&[10, place as u64, apart(a, b)])),
+    );
     let mut counts: BTreeMap<u64, u64> = BTreeMap::new();
     for event in run.trace.turns.iter().flat_map(|turn| &turn.events) {
         let ty = |actor: i64| run.trace.actors.get(&actor).map_or(0, |info| info.ty + 1);
         let of = |frame: i64| run.trace.actor_of(frame).map_or(0, ty);
         let key = match *event {
             Event::Spawn { actor, .. } => hash(&[2, ty(actor)]),
-            Event::Send { frame, actor, code, .. } => hash(&[3, of(frame), ty(actor), code.into()]),
+            Event::Send {
+                frame, actor, code, ..
+            } => hash(&[3, of(frame), ty(actor), code.into()]),
             Event::Read { frame, field, .. } => hash(&[4, of(frame), field as u64]),
-            Event::Write { frame, field, value } => hash(&[5, of(frame), field as u64, bucket(value.unsigned_abs()), (value < 0).into()]),
+            Event::Write {
+                frame,
+                field,
+                value,
+            } => hash(&[
+                5,
+                of(frame),
+                field as u64,
+                bucket(value.unsigned_abs()),
+                (value < 0).into(),
+            ]),
             Event::Wait { frame, kind, .. } => hash(&[6, of(frame), kind.into()]),
             Event::End { frame, ok } => hash(&[7, of(frame), ok.into()]),
             Event::Stop { actor, .. } => hash(&[8, ty(actor)]),
@@ -94,7 +116,11 @@ pub fn features(run: &Run) -> Vec<u64> {
         };
         *counts.entry(key).or_default() += 1;
     }
-    out.extend(counts.into_iter().map(|(key, count)| hash(&[key, bucket(count)])));
+    out.extend(
+        counts
+            .into_iter()
+            .map(|(key, count)| hash(&[key, bucket(count)])),
+    );
     out.push(hash(&[9, text(&run.outcome.exit)]));
     return out;
 }
@@ -105,7 +131,9 @@ fn text(value: &str) -> u64 {
 
 /// The place of each comparison that did not hold, and both sides.
 fn compared(run: &Run) -> Vec<(i64, i64, i64)> {
-    let Some(map) = &run.coverage else { return Vec::new() };
+    let Some(map) = &run.coverage else {
+        return Vec::new();
+    };
     let word = |at: usize| i64::from_ne_bytes(map[at..at + 8].try_into().expect("eight bytes"));
     let count = usize::try_from(word(EDGES)).unwrap_or(0).min(COMPARES);
     let mut seen = BTreeSet::new();
@@ -121,16 +149,26 @@ pub fn dictionary(source: &str) -> Vec<Vec<u8>> {
     let mut out: BTreeSet<Vec<u8>> = BTreeSet::new();
     for line in source.lines() {
         let line = line.split("//").next().unwrap_or("");
-        out.extend(line.split('"').skip(1).step_by(2).filter(|text| !text.is_empty() && text.len() <= 64).map(|text| text.as_bytes().to_vec()));
         out.extend(
-            line.split(|c: char| !c.is_ascii_digit()).filter(|text| !text.is_empty() && text.len() < 20).map(|text| text.as_bytes().to_vec()),
+            line.split('"')
+                .skip(1)
+                .step_by(2)
+                .filter(|text| !text.is_empty() && text.len() <= 64)
+                .map(|text| text.as_bytes().to_vec()),
+        );
+        out.extend(
+            line.split(|c: char| !c.is_ascii_digit())
+                .filter(|text| !text.is_empty() && text.len() < 20)
+                .map(|text| text.as_bytes().to_vec()),
         );
     }
     return out.into_iter().collect();
 }
 
 fn find(data: &[u8], needle: &[u8]) -> Option<usize> {
-    return data.windows(needle.len().max(1)).position(|window| window == needle);
+    return data
+        .windows(needle.len().max(1))
+        .position(|window| window == needle);
 }
 
 fn splice(data: &[u8], at: usize, remove: usize, put: &[u8]) -> Vec<u8> {
@@ -144,7 +182,11 @@ fn splice(data: &[u8], at: usize, remove: usize, put: &[u8]) -> Vec<u8> {
 /// Puts the other side of a comparison where this side came from.
 fn guided(data: &[u8], pairs: &[(i64, i64, i64)]) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
-    for (a, b) in pairs.iter().take(256).flat_map(|(_, a, b)| [(*a, *b), (*b, *a)]) {
+    for (a, b) in pairs
+        .iter()
+        .take(256)
+        .flat_map(|(_, a, b)| [(*a, *b), (*b, *a)])
+    {
         let digits = a.to_string();
         if let Some(at) = find(data, digits.as_bytes()) {
             for value in [b, b.wrapping_add(1), b.wrapping_sub(1)] {
@@ -152,7 +194,12 @@ fn guided(data: &[u8], pairs: &[(i64, i64, i64)]) -> Vec<Vec<u8>> {
             }
         }
         if let (Ok(from), Ok(to)) = (u8::try_from(a), u8::try_from(b)) {
-            for (at, _) in data.iter().enumerate().filter(|(_, byte)| **byte == from).take(4) {
+            for (at, _) in data
+                .iter()
+                .enumerate()
+                .filter(|(_, byte)| **byte == from)
+                .take(4)
+            {
                 out.push(splice(data, at, 1, &[to]));
             }
         }
@@ -164,26 +211,58 @@ fn mutate(data: &[u8], other: &[u8], words: &[Vec<u8>], random: &mut Random) -> 
     let mut out = data.to_vec();
     for _ in 0..=random.below(4) {
         let at = random.below(out.len() + 1);
-        let word = if words.is_empty() { &b"0"[..] } else { &words[random.below(words.len())] };
+        let word = if words.is_empty() {
+            &b"0"[..]
+        } else {
+            &words[random.below(words.len())]
+        };
         out = match random.below(12) {
             0 | 1 => splice(&out, at, 0, word),
             2 => splice(&out, at, word.len(), word),
             3 => [&out[..], b"\n", word].concat(),
             4 => splice(&out, at, 1 + random.below(8), b""),
             5 => {
-                let line: Vec<u8> = out.split_inclusive(|byte| *byte == b'\n').nth(random.below(4)).unwrap_or(b"\n").to_vec();
+                let line: Vec<u8> = out
+                    .split_inclusive(|byte| *byte == b'\n')
+                    .nth(random.below(4))
+                    .unwrap_or(b"\n")
+                    .to_vec();
                 splice(&out, out.len(), 0, &line)
             }
             6 => {
-                let values = [0i64, 1, -1, 7, 64, 255, 256, 1000, 4096, 65535, i64::from(i32::MAX), i64::MAX, i64::MIN];
-                let value = if random.below(2) == 0 { values[random.below(values.len())] } else { (random.next() % 100_000) as i64 };
+                let values = [
+                    0i64,
+                    1,
+                    -1,
+                    7,
+                    64,
+                    255,
+                    256,
+                    1000,
+                    4096,
+                    65535,
+                    i64::from(i32::MAX),
+                    i64::MAX,
+                    i64::MIN,
+                ];
+                let value = if random.below(2) == 0 {
+                    values[random.below(values.len())]
+                } else {
+                    (random.next() % 100_000) as i64
+                };
                 let start = out.iter().position(u8::is_ascii_digit).unwrap_or(at);
-                let length = out[start.min(out.len())..].iter().take_while(|byte| byte.is_ascii_digit()).count();
+                let length = out[start.min(out.len())..]
+                    .iter()
+                    .take_while(|byte| byte.is_ascii_digit())
+                    .count();
                 splice(&out, start, length, value.to_string().as_bytes())
             }
             7 => splice(&out, at, 1, &[random.next() as u8]),
             8 | 9 => {
-                let lines: Vec<&[u8]> = (0..=random.below(3)).filter(|_| !words.is_empty()).map(|_| &words[random.below(words.len())][..]).collect();
+                let lines: Vec<&[u8]> = (0..=random.below(3))
+                    .filter(|_| !words.is_empty())
+                    .map(|_| &words[random.below(words.len())][..])
+                    .collect();
                 [&out[..], &lines.join(&b"\n"[..]), b"\n"].concat()
             }
             10 => splice(&out, at, 0, &[b' ' + (random.next() % 95) as u8]),
@@ -197,7 +276,12 @@ fn mutate(data: &[u8], other: &[u8], words: &[Vec<u8>], random: &mut Random) -> 
     return out;
 }
 
-pub fn fuzz(program: &Program, source: &str, seeds: Vec<Vec<u8>>, limits: Limits) -> Result<Fuzzed, String> {
+pub fn fuzz(
+    program: &Program,
+    source: &str,
+    seeds: Vec<Vec<u8>>,
+    limits: Limits,
+) -> Result<Fuzzed, String> {
     let started = Instant::now();
     let words = dictionary(source);
     let mut random = Random(hash(&[limits.seed, 17]));
@@ -205,10 +289,16 @@ pub fn fuzz(program: &Program, source: &str, seeds: Vec<Vec<u8>>, limits: Limits
     let mut known: HashSet<u64> = HashSet::new();
     let mut edges: HashSet<usize> = HashSet::new();
     let mut corpus: Vec<(usize, Vec<u8>)> = Vec::new();
-    let mut next: VecDeque<Vec<u8>> = [Vec::new(), b"\n".to_vec()].into_iter().chain(seeds).collect();
+    let mut next: VecDeque<Vec<u8>> = [Vec::new(), b"\n".to_vec()]
+        .into_iter()
+        .chain(seeds)
+        .collect();
     next.extend(words.iter().take(256).cloned());
     let mut out = Fuzzed::default();
-    let with = |stdin: Vec<u8>| Input { args: program.input.args.clone(), stdin };
+    let with = |stdin: Vec<u8>| Input {
+        args: program.input.args.clone(),
+        stdin,
+    };
     while out.failure.is_none() && out.cases < limits.cases && started.elapsed() < limits.time {
         // The same for any number of jobs, so that a seed means one search.
         let size = 64.min(limits.cases - out.cases);
@@ -226,7 +316,11 @@ pub fn fuzz(program: &Program, source: &str, seeds: Vec<Vec<u8>>, limits: Limits
                         break;
                     }
                     // Later inputs are deeper, so they are taken more often.
-                    let pick = |random: &mut Random| corpus.len() - 1 - random.below(corpus.len()).min(random.below(corpus.len()));
+                    let pick = |random: &mut Random| {
+                        corpus.len()
+                            - 1
+                            - random.below(corpus.len()).min(random.below(corpus.len()))
+                    };
                     let (one, two) = (pick(&mut random), pick(&mut random));
                     mutate(&corpus[one].1, &corpus[two].1, &words, &mut random)
                 }
@@ -234,29 +328,50 @@ pub fn fuzz(program: &Program, source: &str, seeds: Vec<Vec<u8>>, limits: Limits
             let order = limits.orders && random.below(2) == 1;
             if order || tried.insert(input.clone()) {
                 let seed = order.then(|| random.next() >> 1);
-                wave.push((input, Plan { picks: Vec::new(), seed }));
+                wave.push((
+                    input,
+                    Plan {
+                        picks: Vec::new(),
+                        seed,
+                    },
+                ));
             }
         }
         if wave.is_empty() {
             break;
         }
-        let results = parallel(limits.jobs, &wave, |(input, plan)| program.run_with(plan, &with(input.clone())));
+        let results = parallel(limits.jobs, &wave, |(input, plan)| {
+            program.run_with(plan, &with(input.clone()))
+        });
         for ((input, plan), result) in wave.into_iter().zip(results) {
             out.cases += 1;
             let run = result?;
             if let Some(kind) = run.outcome.crash() {
                 let found = Failure { input, plan, kind };
                 // The shortest one of this round, for a quick start.
-                if out.failure.as_ref().is_none_or(|old| found.input.len() < old.input.len()) {
+                if out
+                    .failure
+                    .as_ref()
+                    .is_none_or(|old| found.input.len() < old.input.len())
+                {
                     out.failure = Some(found);
                 }
                 continue;
             }
             if let Some(map) = &run.coverage {
-                edges.extend(map[..EDGES].iter().enumerate().filter(|(_, hits)| **hits != 0).map(|(edge, _)| edge));
+                edges.extend(
+                    map[..EDGES]
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, hits)| **hits != 0)
+                        .map(|(edge, _)| edge),
+                );
                 out.edges = Some(edges.len());
             }
-            let new = features(&run).into_iter().filter(|feature| known.insert(*feature)).count();
+            let new = features(&run)
+                .into_iter()
+                .filter(|feature| known.insert(*feature))
+                .count();
             if new > 0 {
                 next.extend(guided(&input, &compared(&run)));
                 corpus.push((new, input));
@@ -275,35 +390,67 @@ pub fn fuzz(program: &Program, source: &str, seeds: Vec<Vec<u8>>, limits: Limits
 
 /// Removes what the failure does not need, then makes bytes plain.
 fn shrink(program: &Program, found: Failure, jobs: usize) -> Failure {
-    let plans: Vec<Plan> = [Plan::default(), found.plan.clone()].into_iter().chain((1..=6).map(|seed| Plan { picks: Vec::new(), seed: Some(seed) })).collect();
-    let plans = if found.plan == Plan::default() { &plans[..1] } else { &plans[..] };
+    let plans: Vec<Plan> = [Plan::default(), found.plan.clone()]
+        .into_iter()
+        .chain((1..=6).map(|seed| Plan {
+            picks: Vec::new(),
+            seed: Some(seed),
+        }))
+        .collect();
+    let plans = if found.plan == Plan::default() {
+        &plans[..1]
+    } else {
+        &plans[..]
+    };
     let fails = |input: &Vec<u8>| -> Option<Plan> {
-        let input = Input { args: program.input.args.clone(), stdin: input.clone() };
+        let input = Input {
+            args: program.input.args.clone(),
+            stdin: input.clone(),
+        };
         return plans
             .iter()
-            .find(|plan| program.run_with(plan, &input).ok().and_then(|run| run.outcome.crash()).as_ref() == Some(&found.kind))
+            .find(|plan| {
+                program
+                    .run_with(plan, &input)
+                    .ok()
+                    .and_then(|run| run.outcome.crash())
+                    .as_ref()
+                    == Some(&found.kind)
+            })
             .cloned();
     };
     let mut best = found.clone();
     let improve = |best: &mut Failure, options: Vec<Vec<u8>>| {
         // In the order of the options, so the answer is the same every time.
         let results = parallel(jobs, &options, fails);
-        let hit = options.into_iter().zip(results).find_map(|(input, plan)| plan.map(|plan| (input, plan)));
-        return hit.map(|(input, plan)| {
-            best.input = input;
-            best.plan = plan;
-        }).is_some();
+        let hit = options
+            .into_iter()
+            .zip(results)
+            .find_map(|(input, plan)| plan.map(|plan| (input, plan)));
+        return hit
+            .map(|(input, plan)| {
+                best.input = input;
+                best.plan = plan;
+            })
+            .is_some();
     };
     let mut size = best.input.len();
     while size > 0 {
-        let cuts = (0..best.input.len()).step_by(size).map(|at| splice(&best.input, at, size, b"")).collect();
+        let cuts = (0..best.input.len())
+            .step_by(size)
+            .map(|at| splice(&best.input, at, size, b""))
+            .collect();
         if !improve(&mut best, cuts) {
             size /= 2;
         }
         size = size.min(best.input.len());
     }
     for at in 0..best.input.len().min(64) {
-        let plain = if best.input[at].is_ascii_digit() { b'0' } else { b'a' };
+        let plain = if best.input[at].is_ascii_digit() {
+            b'0'
+        } else {
+            b'a'
+        };
         if !best.input[at].is_ascii_graphic() && best.input[at] != b'\n' && best.input[at] != b' ' {
             let option = splice(&best.input, at, 1, &[plain]);
             improve(&mut best, vec![option]);
@@ -326,9 +473,13 @@ mod tests {
 
     #[test]
     fn literals_and_comparisons_become_input() {
-        let words = dictionary("if text.starts_with(\"limit=\") && n > 4000 do // \"not this\" 17\n");
+        let words =
+            dictionary("if text.starts_with(\"limit=\") && n > 4000 do // \"not this\" 17\n");
         assert_eq!(words, [b"4000".to_vec(), b"limit=".to_vec()]);
-        let tries = guided(b"limit=12;x", &[(1, 12, 4000), (1, i64::from(b'x'), i64::from(b'y'))]);
+        let tries = guided(
+            b"limit=12;x",
+            &[(1, 12, 4000), (1, i64::from(b'x'), i64::from(b'y'))],
+        );
         assert!(tries.contains(&b"limit=4001;x".to_vec()));
         assert!(tries.contains(&b"limit=12;y".to_vec()));
     }
