@@ -251,7 +251,9 @@ fn everything_that_begins_ends_once() {
                 seed: (seed > 0).then_some(seed),
             };
             let trace = program.run(&plan).unwrap().trace;
-            assert!(!trace.frames.is_empty(), "{name}: nothing ran");
+            let mut events = trace.turns.iter().flat_map(|turn| &turn.events);
+            let begins = |event| matches!(event, &Event::Begin { .. } | &Event::Task { .. });
+            assert!(events.any(begins), "{name}: nothing began");
             // A run that was stopped in the middle leaves some of them open.
             if trace.stopped.is_none() {
                 assert_eq!(bad_life(&trace), None, "{name}: plan {seed}");
