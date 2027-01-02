@@ -52,6 +52,11 @@ pub fn digest(data: &[u8]) -> String {
     return Sha256::digest(data).iter().map(|byte| format!("{byte:02x}")).collect();
 }
 
+pub(super) enum NamedBinary {
+    Controlled(PathBuf),
+    Plain(PathBuf),
+}
+
 impl Toolchain {
     pub fn find(wanted: Wanted) -> Result<Self, String> {
         let env = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
@@ -98,6 +103,11 @@ impl Toolchain {
     /// there are any.
     pub fn build(&self, source: &Path, dir: &Path, coverage: bool, arrays: bool) -> Result<PathBuf, String> {
         std::fs::create_dir_all(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
+        let object = self.emit_object(source, dir, coverage, arrays)?;
+        self.link_controlled(&object, dir)
+    }
+
+    fn emit_object(&self, source: &Path, dir: &Path, coverage: bool, arrays: bool) -> Result<PathBuf, String> {
         let mut object = dir.join("guest.o");
         let has_arrays = |code: &[u8]| arrays && code.windows(STATE_ARRAYS.len()).any(|at| at == STATE_ARRAYS);
         if self.cranelift() {
@@ -137,9 +147,43 @@ impl Toolchain {
             run("ld", Command::new("ld").arg("-r").arg(&object).arg(&hooks).arg("-o").arg(&joined))?;
             object = joined;
         }
+        Ok(object)
+    }
+
+    pub(super) fn build_named(&self, source: &Path, dir: &Path) -> Result<NamedBinary, String> {
+        let object = self.emit_object(source, dir, false, true)?;
+        // Query exported symbols, since string literals may contain ABI names.
+        let symbols = run("nm", Command::new("nm").arg("-g").arg(&object))?;
+        let symbols = String::from_utf8_lossy(&symbols);
+        let defines = |name: &str| symbols.lines().any(|line| {
+            let mut fields = line.split_whitespace().rev();
+            fields.next().is_some_and(|symbol| symbol.trim_start_matches('_') == name)
+                && fields.next() == Some("T")
+        });
+        if defines("oreslang_source_main_init") {
+            return self.link_controlled(&object, dir).map(NamedBinary::Controlled);
+        }
+        if !defines("oreslang_nominal_entry_v1") {
+            return Err("missing native named-test entry".into());
+        }
+        let host = dir.join("test.c");
+        let binary = dir.join("test");
+        std::fs::write(&host, include_str!("named/host.c")).map_err(|e| e.to_string())?;
+        let include = self.runtime.join("src/main/cpp");
+        let mut link = Command::new(&self.clang);
+        link.arg("-pthread").arg("-I").arg(&include).arg("-I").arg(include.join("oreslang"));
+        link.arg(host).arg(object);
+        for unit in ["NativeRecordRegion", "NativeIntArrayRegion", "NativeStringRegion", "NativeStringArrayCodec"] {
+            link.arg(self.runtime.join(RUNTIME).join(format!("{unit}.c")));
+        }
+        run("nominal test host", link.arg("-o").arg(&binary))?;
+        Ok(NamedBinary::Plain(binary))
+    }
+
+    fn link_controlled(&self, object: &Path, dir: &Path) -> Result<PathBuf, String> {
         // macOS checks a new program for seconds when it first starts, so an
         // unchanged one is kept.
-        let bytes = std::fs::read(&object).map_err(|error| error.to_string())?;
+        let bytes = std::fs::read(object).map_err(|error| error.to_string())?;
         let key = digest(format!("{CONTROL} {} {}", self.objects.display(), digest(&bytes)).as_bytes());
         let kept = self.programs.join(&key[..24]);
         if kept.is_file() {
@@ -147,7 +191,7 @@ impl Toolchain {
             return Ok(kept);
         }
         let mut link = Command::new("bash");
-        link.arg(self.runtime.join(SCRIPT)).arg(&object).arg(dir);
+        link.arg(self.runtime.join(SCRIPT)).arg(object).arg(dir);
         link.env("ATTO_SCHEDULE_CONTROL", CONTROL).env("ATTO_RUNTIME_OBJECTS", &self.objects).env("SANITIZE", "0");
         link.env_remove("ATTO_ACTOR_UPGRADE");
         run("the runtime build", &mut link)?;

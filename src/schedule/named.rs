@@ -1,7 +1,7 @@
 //! A selected named test is compiled as a source root. The runtime controls
 //! the actual worker lanes and records the guest's receive events.
 use super::run::{Input, Plan, Program, Run};
-use super::toolchain::{digest, Toolchain, Wanted};
+use super::toolchain::{digest, NamedBinary, Toolchain, Wanted};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -127,7 +127,11 @@ impl Native {
         })
     }
 
-    pub fn execute(&self, selected: &str) -> Result<(), String> {
+    pub fn execute(
+        &self,
+        selected: &str,
+        run_plain: impl FnOnce(&Path) -> Result<(), String>,
+    ) -> Result<(), String> {
         let key = digest(selected.as_bytes());
         let expected = self.replay.as_deref().map(read_trace).transpose()?;
         let plan = match &expected {
@@ -141,7 +145,15 @@ impl Native {
         let dir = temp.path().canonicalize().map_err(|e| e.to_string())?;
         let source = dir.join("selected.atto");
         std::fs::write(&source, selected).map_err(|e| e.to_string())?;
-        let binary = self.tools.build(&source, &dir, false, true)?;
+        let binary = match self.tools.build_named(&source, &dir)? {
+            NamedBinary::Controlled(path) => path,
+            NamedBinary::Plain(path) => {
+                if self.record.is_some() || expected.is_some() {
+                    return Err("recording and replay require a scheduled actor test".into());
+                }
+                return run_plain(&path);
+            }
+        };
         let program = Program {
             binary,
             work: dir,

@@ -208,7 +208,20 @@ pub(super) fn run(args: &[OsString]) -> Result<i32, String> {
                         {
                             return Err(format!("selection failed: {}", selected.stderr));
                         }
-                        return runner.execute(&selected.output);
+                        return runner.execute(&selected.output, |path| {
+                            let binary = path.to_str().ok_or("invalid guest path")?.to_owned();
+                            let guest = run_driver(project, &[binary], settings.timeout)?;
+                            if guest.code != Some(0)
+                                || guest.timed_out
+                                || sanitizer_finding(&guest.stderr).is_some()
+                            {
+                                return Err(format!(
+                                    "guest test failed: {name}, timeout={} status={:?}\n{}",
+                                    guest.timed_out, guest.code, guest.stderr
+                                ));
+                            }
+                            Ok(())
+                        });
                     }
                     let result = run_driver(project, &command, settings.timeout)?;
                     let receipt = format!("ATTO_TEST_PASS\t{name}");

@@ -217,7 +217,10 @@ atto test --blocks --compiler "$ATTO_COMPILER" --runtime "$ATTO_RUNTIME_DIR" \
 ```
 
 This route uses the compiler's `--list-tests` and `--select-test` operations
-and links the selected source with the same controlled runtime as `--race`.
+and checks the compiled object's exported symbols with `nm`. Actor tests use
+the same controlled runtime as `--race`. Synchronous tests use a small C
+host and the runtime's record, array and string regions. Only scheduled
+tests support recording and replay.
 The timeout covers discovery, selection and guest execution separately.
 Compilation and linking happen outside that timeout. A receive failure
 fails the test even when the process exits zero. Recording preserves the
