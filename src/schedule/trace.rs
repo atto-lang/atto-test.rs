@@ -21,27 +21,91 @@ pub enum Role {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
-    Spawn { frame: i64, actor: i64 },
-    StartAsked { frame: i64, actor: i64 },
-    Begin { frame: i64, actor: i64, role: Role, seq: i64 },
-    Wait { frame: i64, kind: u32, object: i64 },
-    Resume { frame: i64, kind: u32, object: i64 },
+    Spawn {
+        frame: i64,
+        actor: i64,
+    },
+    StartAsked {
+        frame: i64,
+        actor: i64,
+    },
+    Begin {
+        frame: i64,
+        actor: i64,
+        role: Role,
+        seq: i64,
+    },
+    Wait {
+        frame: i64,
+        kind: u32,
+        object: i64,
+    },
+    Resume {
+        frame: i64,
+        kind: u32,
+        object: i64,
+    },
     /// `cut`: it did not fail, but its actor restarts or the program ends.
-    End { frame: i64, ok: bool, cut: bool },
-    Task { frame: i64, task: i64 },
-    TaskEnd { task: i64 },
-    Ready { actor: i64 },
-    Ended { actor: i64 },
-    Send { frame: i64, actor: i64, seq: i64, code: u32 },
-    Deliver { actor: i64, seq: i64 },
-    Drop { actor: i64, seq: i64 },
-    Stop { frame: i64, actor: i64 },
-    Read { frame: i64, field: usize, value: i64 },
-    Write { frame: i64, field: usize, value: i64 },
+    End {
+        frame: i64,
+        ok: bool,
+        cut: bool,
+    },
+    Task {
+        frame: i64,
+        task: i64,
+    },
+    TaskEnd {
+        task: i64,
+    },
+    Ready {
+        actor: i64,
+    },
+    Ended {
+        actor: i64,
+    },
+    Send {
+        frame: i64,
+        actor: i64,
+        seq: i64,
+        code: u32,
+    },
+    Deliver {
+        actor: i64,
+        seq: i64,
+    },
+    Drop {
+        actor: i64,
+        seq: i64,
+    },
+    Stop {
+        frame: i64,
+        actor: i64,
+    },
+    Read {
+        frame: i64,
+        field: usize,
+        value: i64,
+    },
+    Write {
+        frame: i64,
+        field: usize,
+        value: i64,
+    },
     /// What a turn did to elements `first` to `last` of an array in state, or
     /// to its length, which is element -1.
-    Elements { frame: i64, field: usize, access: Access, first: i64, last: i64 },
-    Channel { frame: i64, write: bool, channel: i64 },
+    Elements {
+        frame: i64,
+        field: usize,
+        access: Access,
+        first: i64,
+        last: i64,
+    },
+    Channel {
+        frame: i64,
+        write: bool,
+        channel: i64,
+    },
     Opaque,
 }
 
@@ -138,10 +202,14 @@ impl Trace {
         let mut out = Self::default();
         let mut lines = text.lines();
         if lines.next() != Some("atto-schedule 1") {
-            return Err("this is not an atto-schedule 1 trace; build the program with a newer runtime".into());
+            return Err(
+                "this is not an atto-schedule 1 trace; build the program with a newer runtime"
+                    .into(),
+            );
         }
         for (at, line) in lines.enumerate() {
-            out.line(line).ok_or_else(|| format!("trace line {}: {line}", at + 2))?;
+            out.line(line)
+                .ok_or_else(|| format!("trace line {}: {line}", at + 2))?;
         }
         return Ok(out);
     }
@@ -173,7 +241,11 @@ impl Trace {
             "D" => {
                 self.turns.push(Turn {
                     lane: word(0)?,
-                    lanes: words.get(2..)?.iter().map(|w| w.parse().ok()).collect::<Option<_>>()?,
+                    lanes: words
+                        .get(2..)?
+                        .iter()
+                        .map(|w| w.parse().ok())
+                        .collect::<Option<_>>()?,
                     clock: None,
                     events: Vec::new(),
                 });
@@ -208,11 +280,21 @@ impl Trace {
         let event = match tag {
             "A" => {
                 let actor = word(0)?;
-                let info = Actor { ty: words.get(3)?.parse().ok()?, lane: word(1)?, serial: word(4)? & 1 != 0 };
+                let info = Actor {
+                    ty: words.get(3)?.parse().ok()?,
+                    lane: word(1)?,
+                    serial: word(4)? & 1 != 0,
+                };
                 self.actors.insert(actor, info);
-                Event::Spawn { frame: word(2)?, actor }
+                Event::Spawn {
+                    frame: word(2)?,
+                    actor,
+                }
             }
-            "G" => Event::StartAsked { frame: word(0)?, actor: word(1)? },
+            "G" => Event::StartAsked {
+                frame: word(0)?,
+                actor: word(1)?,
+            },
             "B" => {
                 let (frame, actor, seq) = (word(0)?, word(1)?, word(3)?);
                 let role = match word(2)? {
@@ -222,28 +304,70 @@ impl Trace {
                     _ => return None,
                 };
                 self.frames.insert(frame, Frame { actor, role, seq });
-                Event::Begin { frame, actor, role, seq }
+                Event::Begin {
+                    frame,
+                    actor,
+                    role,
+                    seq,
+                }
             }
-            "K" => Event::Wait { frame: word(0)?, kind: kind(1)?, object: word(2)? },
-            "H" => Event::Resume { frame: word(0)?, kind: kind(1)?, object: word(2)? },
+            "K" => Event::Wait {
+                frame: word(0)?,
+                kind: kind(1)?,
+                object: word(2)?,
+            },
+            "H" => Event::Resume {
+                frame: word(0)?,
+                kind: kind(1)?,
+                object: word(2)?,
+            },
             "E" => {
                 let how = word(1)?;
                 (0..=2).contains(&how).then_some(())?;
-                Event::End { frame: word(0)?, ok: how == 1, cut: how == 2 }
+                Event::End {
+                    frame: word(0)?,
+                    ok: how == 1,
+                    cut: how == 2,
+                }
             }
-            "T" => Event::Task { frame: word(0)?, task: word(1)? },
+            "T" => Event::Task {
+                frame: word(0)?,
+                task: word(1)?,
+            },
             "J" => Event::TaskEnd { task: word(0)? },
             "L" => match word(0)? {
                 0 => Event::Ready { actor: word(1)? },
                 1 => Event::Ended { actor: word(1)? },
                 _ => return None,
             },
-            "S" => Event::Send { frame: word(0)?, actor: word(1)?, seq: word(2)?, code: kind(4)? },
-            "P" => Event::Deliver { actor: word(0)?, seq: word(1)? },
-            "X" => Event::Drop { actor: word(0)?, seq: word(1)? },
-            "O" => Event::Stop { frame: word(0)?, actor: word(1)? },
-            "R" => Event::Read { frame: word(0)?, field: index(1)?, value: word(2)? },
-            "W" => Event::Write { frame: word(0)?, field: index(1)?, value: word(2)? },
+            "S" => Event::Send {
+                frame: word(0)?,
+                actor: word(1)?,
+                seq: word(2)?,
+                code: kind(4)?,
+            },
+            "P" => Event::Deliver {
+                actor: word(0)?,
+                seq: word(1)?,
+            },
+            "X" => Event::Drop {
+                actor: word(0)?,
+                seq: word(1)?,
+            },
+            "O" => Event::Stop {
+                frame: word(0)?,
+                actor: word(1)?,
+            },
+            "R" => Event::Read {
+                frame: word(0)?,
+                field: index(1)?,
+                value: word(2)?,
+            },
+            "W" => Event::Write {
+                frame: word(0)?,
+                field: index(1)?,
+                value: word(2)?,
+            },
             "r" | "w" | "v" => {
                 let access = match tag {
                     "r" => Access::Read,
@@ -252,9 +376,19 @@ impl Trace {
                 };
                 let (first, last) = (word(2)?, word(3)?);
                 (-1 <= first && first <= last).then_some(())?;
-                Event::Elements { frame: word(0)?, field: index(1)?, access, first, last }
+                Event::Elements {
+                    frame: word(0)?,
+                    field: index(1)?,
+                    access,
+                    first,
+                    last,
+                }
             }
-            "Q" => Event::Channel { frame: word(0)?, write: *words.get(1)? == "w", channel: word(2)? },
+            "Q" => Event::Channel {
+                frame: word(0)?,
+                write: *words.get(1)? == "w",
+                channel: word(2)?,
+            },
             "M" => {
                 self.opaque = true;
                 Event::Opaque
@@ -281,7 +415,11 @@ impl Trace {
                 *sent.entry(*actor).or_default() += 1;
             }
         }
-        return sent.into_iter().filter(|(actor, sent)| self.mailbox(*actor).is_some_and(|most| *sent > most)).map(|one| one.0).collect();
+        return sent
+            .into_iter()
+            .filter(|(actor, sent)| self.mailbox(*actor).is_some_and(|most| *sent > most))
+            .map(|one| one.0)
+            .collect();
     }
 
     /// The scheduler lane of an actor.
@@ -294,7 +432,11 @@ impl Trace {
     }
 
     pub fn field(&self, actor: i64, field: usize) -> Option<&Field> {
-        return self.types.get(&self.actors.get(&actor)?.ty)?.fields.get(field);
+        return self
+            .types
+            .get(&self.actors.get(&actor)?.ty)?
+            .fields
+            .get(field);
     }
 
     /// The actor whose code a frame runs; none for main and its tasks.
@@ -306,7 +448,10 @@ impl Trace {
 /// One entry for each number that the trace uses for a field. An inverted array
 /// takes one for every column, and an enum with values one for every part.
 fn cells(fields: &[Field], counts: &str) -> Option<Vec<Field>> {
-    let counts: Vec<usize> = counts.split_whitespace().map(|count| count.parse().ok()).collect::<Option<_>>()?;
+    let counts: Vec<usize> = counts
+        .split_whitespace()
+        .map(|count| count.parse().ok())
+        .collect::<Option<_>>()?;
     (counts.len() == fields.len()).then_some(())?;
     let mut out = Vec::new();
     for (field, count) in fields.iter().zip(counts) {
@@ -315,7 +460,13 @@ fn cells(fields: &[Field], counts: &str) -> Option<Vec<Field>> {
             1 => &field.ty,
             _ => "part",
         };
-        out.extend(std::iter::repeat_n(Field { name: field.name.clone(), ty: ty.to_owned() }, count));
+        out.extend(std::iter::repeat_n(
+            Field {
+                name: field.name.clone(),
+                ty: ty.to_owned(),
+            },
+            count,
+        ));
     }
     return Some(out);
 }
@@ -356,7 +507,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(trace.type_name(1), "Account");
-        assert_eq!(trace.field(1, 1).unwrap().ty, "Map<String,Row{a:int;b:int;}>");
+        assert_eq!(
+            trace.field(1, 1).unwrap().ty,
+            "Map<String,Row{a:int;b:int;}>"
+        );
         assert!(trace.actors[&1].serial);
         assert_eq!(trace.turns.len(), 3);
         assert_eq!(trace.turns[1].clock, Some(5));
@@ -367,8 +521,12 @@ mod tests {
     #[test]
     fn a_field_can_take_several_numbers() {
         let text = "atto-schedule 1\nN 0 A\nn 0 state let rows:class $InvertedArray.Row{val $a:[int];val $b:[int];};let to:ActorRef<B>;let last:int;\n";
-        let trace = Trace::parse(&format!("{text}n 0 cells 2 1 1\nD 0 m 0\nA 1 1 0 0 0\n")).unwrap();
-        let names: Vec<&str> = (0..5).filter_map(|at| trace.field(1, at)).map(|field| field.name.as_str()).collect();
+        let trace =
+            Trace::parse(&format!("{text}n 0 cells 2 1 1\nD 0 m 0\nA 1 1 0 0 0\n")).unwrap();
+        let names: Vec<&str> = (0..5)
+            .filter_map(|at| trace.field(1, at))
+            .map(|field| field.name.as_str())
+            .collect();
         assert_eq!(names, ["rows", "rows", "to", "last"]);
         assert!(Trace::parse(&format!("{text}n 0 cells 2 1\n")).is_err());
     }
@@ -377,7 +535,10 @@ mod tests {
     fn refuses_what_it_does_not_know() {
         assert!(Trace::parse("atto-schedule 2\n").is_err());
         assert!(Trace::parse("atto-schedule 1\nD 0 m 0\nY 1\n").is_err());
-        assert!(Trace::parse("atto-schedule 1\nR 9 0 100\n").is_err(), "an event before the first turn");
+        assert!(
+            Trace::parse("atto-schedule 1\nR 9 0 100\n").is_err(),
+            "an event before the first turn"
+        );
         assert!(Trace::parse("atto-schedule 1\nD 0 m 0\nR 9 x 100\n").is_err());
         assert!(Trace::parse("atto-schedule 1\nD 0 m 0\nr 9 0 3 4\n").is_ok());
         assert!(Trace::parse("atto-schedule 1\nD 0 m 0\nr 9 0 4 3\n").is_err());

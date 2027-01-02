@@ -14,8 +14,10 @@
 
 use super::order::hash;
 use super::run::Plan;
-use super::trace::{Event, Role, Trace, MAIN, TIME, WAIT_ACTOR_DONE, WAIT_ACTOR_READY, WAIT_CHANNEL_READ,
-    WAIT_CHANNEL_WRITE, WAIT_SLEEP, WAIT_TASK};
+use super::trace::{
+    Event, Role, Trace, MAIN, TIME, WAIT_ACTOR_DONE, WAIT_ACTOR_READY, WAIT_CHANNEL_READ,
+    WAIT_CHANNEL_WRITE, WAIT_SLEEP, WAIT_TASK,
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
@@ -91,31 +93,63 @@ impl Touch {
 impl Foot {
     fn touches(&self) -> Vec<(Touch, i64)> {
         let mut out = vec![(Touch::Any, 0), (Touch::Runs, self.lane)];
-        let sets = [(Touch::Wakes, &self.wakes), (Touch::Mail, &self.mail), (Touch::Takes, &self.takes), (Touch::Refused, &self.refused),
-            (Touch::Full, &self.full), (Touch::Stops, &self.stops), (Touch::Channel, &self.channels)];
+        let sets = [
+            (Touch::Wakes, &self.wakes),
+            (Touch::Mail, &self.mail),
+            (Touch::Takes, &self.takes),
+            (Touch::Refused, &self.refused),
+            (Touch::Full, &self.full),
+            (Touch::Stops, &self.stops),
+            (Touch::Channel, &self.channels),
+        ];
         for (touch, set) in sets {
             out.extend(set.iter().map(|on| (touch, *on)));
         }
         // A sleep meets the turns in which time passes.
-        let flags = [(self.creates, Touch::Creates, 0), (self.ends, Touch::Ends, 0), (self.sleeps, Touch::Sleeps, TIME), (self.opaque, Touch::Opaque, 0)];
-        out.extend(flags.into_iter().filter(|flag| flag.0).map(|flag| (flag.1, flag.2)));
+        let flags = [
+            (self.creates, Touch::Creates, 0),
+            (self.ends, Touch::Ends, 0),
+            (self.sleeps, Touch::Sleeps, TIME),
+            (self.opaque, Touch::Opaque, 0),
+        ];
+        out.extend(
+            flags
+                .into_iter()
+                .filter(|flag| flag.0)
+                .map(|flag| (flag.1, flag.2)),
+        );
         return out;
     }
 
     fn depends(&self, other: &Self) -> bool {
         let theirs = other.touches();
-        return self.touches().iter().any(|(touch, on)| theirs.iter().any(|(their, at)| on == at && touch.against(false).contains(their)));
+        return self.touches().iter().any(|(touch, on)| {
+            theirs
+                .iter()
+                .any(|(their, at)| on == at && touch.against(false).contains(their))
+        });
     }
 }
 
 fn feet(trace: &Trace) -> Vec<Foot> {
-    let lane_of = |frame: i64| trace.actor_of(frame).map_or(MAIN, |actor| trace.lane(actor));
+    let lane_of = |frame: i64| {
+        trace
+            .actor_of(frame)
+            .map_or(MAIN, |actor| trace.lane(actor))
+    };
     let mut out: Vec<Foot> = Vec::with_capacity(trace.turns.len());
     let mut asleep: BTreeMap<i64, i64> = BTreeMap::new();
     let (mut ready, mut ended, mut finished) = (HashMap::new(), HashMap::new(), HashMap::new());
     let (mut wrote, mut read) = (HashMap::new(), HashMap::new());
     for (t, turn) in trace.turns.iter().enumerate() {
-        let mut foot = Foot { lane: if turn.lane == TIME { TIME } else { turn.lane.max(MAIN) }, ..Foot::default() };
+        let mut foot = Foot {
+            lane: if turn.lane == TIME {
+                TIME
+            } else {
+                turn.lane.max(MAIN)
+            },
+            ..Foot::default()
+        };
         if let Some(clock) = turn.clock {
             asleep.retain(|frame, deadline| {
                 if *deadline <= clock {
@@ -132,7 +166,11 @@ fn feet(trace: &Trace) -> Vec<Foot> {
                 Event::StartAsked { actor, .. } => {
                     foot.wakes.insert(trace.lane(actor));
                 }
-                Event::Begin { actor, role: Role::Receive, .. } => {
+                Event::Begin {
+                    actor,
+                    role: Role::Receive,
+                    ..
+                } => {
                     foot.takes.insert(actor);
                 }
                 Event::Deliver { actor, .. } => {
@@ -163,7 +201,11 @@ fn feet(trace: &Trace) -> Vec<Foot> {
                     foot.channels.insert(channel);
                     if write { &mut wrote } else { &mut read }.insert(channel, t);
                 }
-                Event::Wait { frame, kind, object } => match kind {
+                Event::Wait {
+                    frame,
+                    kind,
+                    object,
+                } => match kind {
                     WAIT_SLEEP => {
                         foot.sleeps = true;
                         asleep.insert(frame, object);
@@ -173,7 +215,11 @@ fn feet(trace: &Trace) -> Vec<Foot> {
                     }
                     _ => {}
                 },
-                Event::Resume { frame, kind, object } => {
+                Event::Resume {
+                    frame,
+                    kind,
+                    object,
+                } => {
                     let source: Option<&usize> = match kind {
                         WAIT_ACTOR_READY => ready.get(&object),
                         WAIT_ACTOR_DONE => ended.get(&object),
@@ -238,7 +284,12 @@ impl Cover {
             let mut before = vec![trace.turns[t].lane as u64];
             for (touch, on) in &touches {
                 for other in touch.against(tight.contains(on)) {
-                    before.extend([*touch as u64, *other as u64, *on as u64, past.get(&(*other, *on)).copied().unwrap_or(0)]);
+                    before.extend([
+                        *touch as u64,
+                        *other as u64,
+                        *on as u64,
+                        past.get(&(*other, *on)).copied().unwrap_or(0),
+                    ]);
                 }
             }
             let turn = hash(&[hash(&before)]);
@@ -252,7 +303,9 @@ impl Cover {
         for t in 0..n {
             let step = (points[t], trace.turns[t].lane);
             self.planned.insert(step);
-            self.steps.entry(step).or_insert_with(|| (points[t + 1], feet[t].clone()));
+            self.steps
+                .entry(step)
+                .or_insert_with(|| (points[t + 1], feet[t].clone()));
         }
         for t in 0..n {
             if !self.expanded.insert(points[t]) {
@@ -262,11 +315,21 @@ impl Cover {
                 if !self.planned.insert((points[t], lane)) {
                     continue;
                 }
-                let mut picks: Vec<(u64, i64)> = plan.picks.iter().copied().filter(|pick| pick.0 < t as u64).collect();
+                let mut picks: Vec<(u64, i64)> = plan
+                    .picks
+                    .iter()
+                    .copied()
+                    .filter(|pick| pick.0 < t as u64)
+                    .collect();
                 picks.push((t as u64, lane));
                 let before = (t > 0).then(|| (points[t - 1], trace.turns[t - 1].lane));
                 let plan = Plan { picks, seed: None };
-                self.open.entry(t).or_default().push_back(Open { plan, point: points[t], lane, before });
+                self.open.entry(t).or_default().push_back(Open {
+                    plan,
+                    point: points[t],
+                    lane,
+                    before,
+                });
             }
         }
         return true;
@@ -315,11 +378,28 @@ mod tests {
 
     #[test]
     fn dependence_goes_both_ways() {
-        let all = [Touch::Runs, Touch::Wakes, Touch::Mail, Touch::Takes, Touch::Refused, Touch::Full, Touch::Stops, Touch::Channel,
-            Touch::Creates, Touch::Ends, Touch::Sleeps, Touch::Any, Touch::Opaque];
+        let all = [
+            Touch::Runs,
+            Touch::Wakes,
+            Touch::Mail,
+            Touch::Takes,
+            Touch::Refused,
+            Touch::Full,
+            Touch::Stops,
+            Touch::Channel,
+            Touch::Creates,
+            Touch::Ends,
+            Touch::Sleeps,
+            Touch::Any,
+            Touch::Opaque,
+        ];
         for tight in [false, true] {
             for (a, b) in all.iter().flat_map(|a| all.iter().map(move |b| (a, b))) {
-                assert_eq!(a.against(tight).contains(b), b.against(tight).contains(a), "{a:?} {b:?}");
+                assert_eq!(
+                    a.against(tight).contains(b),
+                    b.against(tight).contains(a),
+                    "{a:?} {b:?}"
+                );
             }
         }
     }

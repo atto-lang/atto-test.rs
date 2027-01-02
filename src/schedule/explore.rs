@@ -98,7 +98,11 @@ pub struct Exploration {
 }
 
 /// Runs `work` over the items on a few threads and keeps their order.
-pub fn parallel<T: Sync, R: Send>(jobs: usize, items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+pub fn parallel<T: Sync, R: Send>(
+    jobs: usize,
+    items: &[T],
+    work: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
     let next = AtomicUsize::new(0);
     let out: Mutex<Vec<Option<R>>> = Mutex::new(items.iter().map(|_| None).collect());
     std::thread::scope(|scope| {
@@ -111,13 +115,23 @@ pub fn parallel<T: Sync, R: Send>(jobs: usize, items: &[T], work: impl Fn(&T) ->
             });
         }
     });
-    return out.into_inner().expect("worker").into_iter().flatten().collect();
+    return out
+        .into_inner()
+        .expect("worker")
+        .into_iter()
+        .flatten()
+        .collect();
 }
 
 /// A clean result means nothing if the runtime ran some other order than the
 /// one it was asked for.
 fn followed(plan: &Plan, trace: &Trace) -> Result<(), String> {
-    let same = |(step, lane): &(u64, i64)| trace.turns.get(*step as usize).is_some_and(|turn| turn.lane == *lane);
+    let same = |(step, lane): &(u64, i64)| {
+        trace
+            .turns
+            .get(*step as usize)
+            .is_some_and(|turn| turn.lane == *lane)
+    };
     if plan.picks.iter().all(same) {
         return Ok(());
     }
@@ -128,9 +142,16 @@ pub fn explore(program: &Program, limits: Limits) -> Result<Exploration, String>
     return explore_with(program, &program.input, limits);
 }
 
-pub fn explore_with(program: &Program, input: &Input, limits: Limits) -> Result<Exploration, String> {
+pub fn explore_with(
+    program: &Program,
+    input: &Input,
+    limits: Limits,
+) -> Result<Exploration, String> {
     let started = Instant::now();
-    let mut out = Exploration { exhaustive: true, ..Exploration::default() };
+    let mut out = Exploration {
+        exhaustive: true,
+        ..Exploration::default()
+    };
     let mut nodes: Vec<Node> = Vec::new();
     let mut random: Vec<Node> = Vec::new();
     let mut classes: HashSet<u64> = HashSet::new();
@@ -139,7 +160,10 @@ pub fn explore_with(program: &Program, input: &Input, limits: Limits) -> Result<
     // first run that shows something is also a short explanation of it.
     let mut queue: BTreeMap<usize, VecDeque<Next>> = BTreeMap::new();
     let mut cover = Cover::default();
-    queue.entry(0).or_default().push_back((Plan::default(), None));
+    queue
+        .entry(0)
+        .or_default()
+        .push_back((Plan::default(), None));
     let mut wave = 0u64;
     loop {
         let waiting: usize = queue.values().map(VecDeque::len).sum();
@@ -150,7 +174,8 @@ pub fn explore_with(program: &Program, input: &Input, limits: Limits) -> Result<
         if left == 0 || started.elapsed() >= limits.time {
             out.exhaustive = false;
             let what = if left == 0 { "schedule" } else { "time" };
-            out.limits.insert(format!("the {what} budget ended with more orders to try"));
+            out.limits
+                .insert(format!("the {what} budget ended with more orders to try"));
             break;
         }
         let size = if out.runs == 0 { 1 } else { left.min(32) };
@@ -159,10 +184,18 @@ pub fn explore_with(program: &Program, input: &Input, limits: Limits) -> Result<
         let far = if waiting > size * 4 { size / 4 } else { 0 };
         for at in 0..far {
             let seed = hash(&[limits.seed, wave, at as u64]) >> 1;
-            plans.push((Plan { picks: Vec::new(), seed: Some(seed) }, None));
+            plans.push((
+                Plan {
+                    picks: Vec::new(),
+                    seed: Some(seed),
+                },
+                None,
+            ));
         }
         while plans.len() < size {
-            let Some(mut first) = queue.first_entry() else { break };
+            let Some(mut first) = queue.first_entry() else {
+                break;
+            };
             match first.get_mut().pop_front() {
                 Some(plan) => plans.push(plan),
                 None => {
@@ -218,14 +251,24 @@ pub fn explore_with(program: &Program, input: &Input, limits: Limits) -> Result<
             }
             if out.exhaustive && !cover.add(&node.plan, &trace) {
                 out.exhaustive = false;
-                out.limits.insert("a run was too long to be sure that nothing is left".into());
+                out.limits
+                    .insert("a run was too long to be sure that nothing is left".into());
             }
             for (step, lane, key) in study.next.into_iter().filter(|_| new) {
-                let mut picks: Vec<_> = node.plan.picks.iter().copied().filter(|pick| pick.0 < step).collect();
+                let mut picks: Vec<_> = node
+                    .plan
+                    .picks
+                    .iter()
+                    .copied()
+                    .filter(|pick| pick.0 < step)
+                    .collect();
                 picks.push((step, lane));
                 let plan = Plan { picks, seed: None };
                 if seen.insert(plan.clone()) {
-                    queue.entry(plan.picks.len()).or_default().push_back((plan, Some((at, key))));
+                    queue
+                        .entry(plan.picks.len())
+                        .or_default()
+                        .push_back((plan, Some((at, key))));
                 }
             }
             nodes.push(node);
@@ -236,18 +279,34 @@ pub fn explore_with(program: &Program, input: &Input, limits: Limits) -> Result<
     // others were found by chance or by the complete search.
     let mut chained: Vec<bool> = Vec::with_capacity(nodes.len());
     for (at, node) in nodes.iter().enumerate() {
-        chained.push(at == 0 || node.parent.as_ref().is_some_and(|(parent, _)| chained[*parent]));
+        chained.push(
+            at == 0
+                || node
+                    .parent
+                    .as_ref()
+                    .is_some_and(|(parent, _)| chained[*parent]),
+        );
     }
     let mut known: BTreeSet<Outcome> = BTreeSet::new();
     for (node, chained) in nodes.iter().zip(&chained) {
-        if *chained { known.insert(node.outcome.clone()); } else { random.push(node.clone()); }
+        if *chained {
+            known.insert(node.outcome.clone());
+        } else {
+            random.push(node.clone());
+        }
     }
     for node in random {
         if known.insert(node.outcome.clone()) {
             // Write it as few choices, or else as it is: it is a result too.
             let node = shrink(program, input, &node)?.unwrap_or(node);
-            let key = Key { class: Class::Order, subject: String::new() };
-            nodes.push(Node { parent: Some((0, key)), ..node });
+            let key = Key {
+                class: Class::Order,
+                subject: String::new(),
+            };
+            nodes.push(Node {
+                parent: Some((0, key)),
+                ..node
+            });
         }
     }
     out.seen = known;
@@ -272,7 +331,9 @@ fn study(run: &Run) -> Study {
     let trace = &run.trace;
     let mut limit = match trace.stopped {
         Some(Stopped::Turns) => Some("a run reached the turn limit (--turns)".to_owned()),
-        _ if trace.opaque => Some("older actor kinds (pipe, unary) run without details in the trace".to_owned()),
+        _ if trace.opaque => {
+            Some("older actor kinds (pipe, unary) run without details in the trace".to_owned())
+        }
         _ => None,
     };
     let mut next = Vec::new();
@@ -300,7 +361,11 @@ fn study(run: &Run) -> Study {
         text: run.text,
         outcome: run.outcome.clone(),
         overlaps: found.iter().map(key).collect(),
-        lost: found.iter().filter(|one| one.kind == Kind::LostUpdate && one.visible).map(key).collect(),
+        lost: found
+            .iter()
+            .filter(|one| one.kind == Kind::LostUpdate && one.visible)
+            .map(key)
+            .collect(),
         waits: waits(trace),
         class,
         next,
@@ -309,7 +374,9 @@ fn study(run: &Run) -> Study {
 }
 
 fn subject(trace: &Trace, actor: i64, field: usize) -> String {
-    let name = trace.field(actor, field).map_or("state", |field| field.name.as_str());
+    let name = trace
+        .field(actor, field)
+        .map_or("state", |field| field.name.as_str());
     return format!("{}.{name}", trace.type_name(actor));
 }
 
@@ -318,7 +385,12 @@ fn key_of(trace: &Trace, order: &Order, race: &Race, lane: i64) -> Key {
         Cause::State { actor, field } => (Class::Order, subject(trace, *actor, *field)),
         Cause::Mail { first, second } => {
             let shared = order.shared_state(*first, *second);
-            (Class::Order, shared.map_or(trace.type_name(first.0).to_owned(), |(actor, field)| subject(trace, actor, field)))
+            (
+                Class::Order,
+                shared.map_or(trace.type_name(first.0).to_owned(), |(actor, field)| {
+                    subject(trace, actor, field)
+                }),
+            )
         }
         Cause::Stop { actor } => (Class::Shutdown, trace.type_name(*actor).to_owned()),
         Cause::Full { actor } => (Class::Overflow, trace.type_name(*actor).to_owned()),
@@ -328,7 +400,10 @@ fn key_of(trace: &Trace, order: &Order, race: &Race, lane: i64) -> Key {
         Cause::Opaque => (Class::Order, String::new()),
     };
     let timed = lane == TIME && class == Class::Order;
-    return Key { class: if timed { Class::Timing } else { class }, subject };
+    return Key {
+        class: if timed { Class::Timing } else { class },
+        subject,
+    };
 }
 
 /// What the frames that never went on are waiting for.
@@ -339,7 +414,11 @@ pub fn waits(trace: &Trace) -> String {
     let mut open: BTreeMap<i64, (u32, i64)> = BTreeMap::new();
     for event in trace.turns.iter().flat_map(|turn| &turn.events) {
         match *event {
-            Event::Wait { frame, kind, object } => {
+            Event::Wait {
+                frame,
+                kind,
+                object,
+            } => {
                 open.insert(frame, (kind, object));
             }
             _ => {
@@ -377,17 +456,32 @@ pub fn waits(trace: &Trace) -> String {
 fn shrink(program: &Program, input: &Input, node: &Node) -> Result<Option<Node>, String> {
     let run = program.run_with(&node.plan, input)?;
     let mut picks: Vec<(u64, i64)> = Vec::new();
-    for (step, turn) in run.trace.turns.iter().enumerate().filter(|(_, turn)| turn.lanes.len() > 1) {
+    for (step, turn) in run
+        .trace
+        .turns
+        .iter()
+        .enumerate()
+        .filter(|(_, turn)| turn.lanes.len() > 1)
+    {
         picks.push((step as u64, turn.lane));
     }
     if picks.len() > 4096 {
         return Ok(None);
     }
     let attempt = |picks: &[(u64, i64)]| {
-        let plan = Plan { picks: picks.to_vec(), seed: None };
-        return program.run_with(&plan, input).ok().filter(|run| run.outcome == node.outcome).map(|run| (plan, run));
+        let plan = Plan {
+            picks: picks.to_vec(),
+            seed: None,
+        };
+        return program
+            .run_with(&plan, input)
+            .ok()
+            .filter(|run| run.outcome == node.outcome)
+            .map(|run| (plan, run));
     };
-    let Some(mut best) = attempt(&picks) else { return Ok(None) };
+    let Some(mut best) = attempt(&picks) else {
+        return Ok(None);
+    };
     let mut size = picks.len().div_ceil(2);
     let mut tries = 0;
     while size > 0 && tries < 200 {
@@ -429,7 +523,13 @@ fn judge(nodes: &[Node], any_exit: bool) -> Vec<Finding> {
             contrast: good.map(|good| (good.plan.clone(), good.outcome.clone())),
         };
         // A failing example beats one that only differs, then a short one.
-        let rank = |one: &Finding| (!one.outcome.failed(), one.contrast.is_none(), one.plan.picks.len());
+        let rank = |one: &Finding| {
+            (
+                !one.outcome.failed(),
+                one.contrast.is_none(),
+                one.plan.picks.len(),
+            )
+        };
         match found.get(&key) {
             Some(old) if rank(old) <= rank(&finding) => {}
             _ => {
@@ -442,22 +542,46 @@ fn judge(nodes: &[Node], any_exit: bool) -> Vec<Finding> {
         if let Some((parent, key)) = &node.parent {
             let parent = &nodes[*parent];
             if parent.outcome != node.outcome && !limited(parent) {
-                let (mut bad, mut good) = if parent.outcome.failed() && !node.outcome.failed() { (parent, node) } else { (node, parent) };
-                if bad.outcome.failed() == good.outcome.failed() && bad.overlaps.is_empty() && !good.overlaps.is_empty() {
+                let (mut bad, mut good) = if parent.outcome.failed() && !node.outcome.failed() {
+                    (parent, node)
+                } else {
+                    (node, parent)
+                };
+                if bad.outcome.failed() == good.outcome.failed()
+                    && bad.overlaps.is_empty()
+                    && !good.overlaps.is_empty()
+                {
                     (bad, good) = (good, bad);
                 }
                 let key = if bad.outcome.exit == "deadlock" {
-                    Key { class: Class::Deadlock, subject: bad.waits.clone() }
-                } else if let Some(overlap) = bad.overlaps.difference(&good.overlaps).next().or(bad.overlaps.first()) {
+                    Key {
+                        class: Class::Deadlock,
+                        subject: bad.waits.clone(),
+                    }
+                } else if let Some(overlap) = bad
+                    .overlaps
+                    .difference(&good.overlaps)
+                    .next()
+                    .or(bad.overlaps.first())
+                {
                     overlap.clone()
                 } else {
                     // The field that two turns both use need not be the one that
                     // comes out different. Name that one if it is of the same actor.
                     let fields = bad.outcome.differing_fields(&good.outcome);
-                    let near = |field: &&String| key.subject.is_empty() || field.split('.').next() == key.subject.split('.').next();
+                    let near = |field: &&String| {
+                        key.subject.is_empty()
+                            || field.split('.').next() == key.subject.split('.').next()
+                    };
                     let named = key.subject.is_empty() || key.subject.contains('.');
-                    let better = fields.iter().find(near).filter(|_| named && !fields.contains(&key.subject));
-                    Key { class: key.class, subject: better.unwrap_or(&key.subject).clone() }
+                    let better = fields
+                        .iter()
+                        .find(near)
+                        .filter(|_| named && !fields.contains(&key.subject));
+                    Key {
+                        class: key.class,
+                        subject: better.unwrap_or(&key.subject).clone(),
+                    }
                 };
                 add(&mut found, key, bad, Some(good));
             }
@@ -466,11 +590,28 @@ fn judge(nodes: &[Node], any_exit: bool) -> Vec<Finding> {
             add(&mut found, key.clone(), node, None);
         }
     }
-    let failed = |node: &&Node| if any_exit { node.outcome.crash().is_some() } else { node.outcome.failed() };
+    let failed = |node: &&Node| {
+        if any_exit {
+            node.outcome.crash().is_some()
+        } else {
+            node.outcome.failed()
+        }
+    };
     if let Some(node) = nodes.iter().filter(|node| !limited(node)).find(failed) {
         if found.values().all(|finding| !finding.outcome.failed()) {
-            let class = if node.waits.is_empty() { Class::Failure } else { Class::Deadlock };
-            let subject = if node.waits.is_empty() { node.outcome.unlike(&Outcome { exit: "0".into(), ..Outcome::default() }) } else { node.waits.clone() };
+            let class = if node.waits.is_empty() {
+                Class::Failure
+            } else {
+                Class::Deadlock
+            };
+            let subject = if node.waits.is_empty() {
+                node.outcome.unlike(&Outcome {
+                    exit: "0".into(),
+                    ..Outcome::default()
+                })
+            } else {
+                node.waits.clone()
+            };
             add(&mut found, Key { class, subject }, node, None);
         }
     }
@@ -480,8 +621,11 @@ fn judge(nodes: &[Node], any_exit: bool) -> Vec<Finding> {
         let vague = matches!(key.class, Class::Order | Class::Timing);
         let owner = |subject: &str| subject.split('.').next().unwrap_or("").to_owned();
         !keys.iter().any(|other| {
-            vague && other != key && other.class < key.class
-                && (key.subject.is_empty() || other.subject == key.subject
+            vague
+                && other != key
+                && other.class < key.class
+                && (key.subject.is_empty()
+                    || other.subject == key.subject
                     || (!key.subject.contains('.') && owner(&other.subject) == key.subject))
         })
     });
@@ -495,8 +639,19 @@ mod follow_tests {
     #[test]
     fn a_runtime_that_ignores_the_chosen_order_is_noticed() {
         let trace = Trace::parse("atto-schedule 1\nD 0 M 0\nD 2 A 1 2\nD 1 A 1\n").unwrap();
-        for (plan, ok) in [("default", true), ("1:2", true), ("1:2,2:1", true), ("1:1", false), ("1:2,3:1", false), ("random:4", true)] {
-            assert_eq!(followed(&Plan::parse(plan).unwrap(), &trace).is_ok(), ok, "{plan}");
+        for (plan, ok) in [
+            ("default", true),
+            ("1:2", true),
+            ("1:2,2:1", true),
+            ("1:1", false),
+            ("1:2,3:1", false),
+            ("random:4", true),
+        ] {
+            assert_eq!(
+                followed(&Plan::parse(plan).unwrap(), &trace).is_ok(),
+                ok,
+                "{plan}"
+            );
         }
     }
 }

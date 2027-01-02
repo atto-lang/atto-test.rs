@@ -17,17 +17,25 @@ pub struct Plan {
 impl Plan {
     /// `default`, `random:7`, or `12:1,15:-1` (at step 12 run lane 1, ...).
     pub fn parse(text: &str) -> Result<Self, String> {
-        let bad = || format!("invalid schedule {text:?}: use default, random:SEED or STEP:LANE,STEP:LANE");
+        let bad = || {
+            format!("invalid schedule {text:?}: use default, random:SEED or STEP:LANE,STEP:LANE")
+        };
         if text == "default" {
             return Ok(Self::default());
         }
         if let Some(seed) = text.strip_prefix("random:") {
-            return Ok(Self { picks: Vec::new(), seed: Some(seed.parse().map_err(|_| bad())?) });
+            return Ok(Self {
+                picks: Vec::new(),
+                seed: Some(seed.parse().map_err(|_| bad())?),
+            });
         }
         let mut picks: Vec<(u64, i64)> = Vec::new();
         for part in text.split(',') {
             let (step, lane) = part.split_once(':').ok_or_else(bad)?;
-            let pick = (step.parse().map_err(|_| bad())?, lane.parse().map_err(|_| bad())?);
+            let pick = (
+                step.parse().map_err(|_| bad())?,
+                lane.parse().map_err(|_| bad())?,
+            );
             if picks.last().is_some_and(|last| last.0 >= pick.0) {
                 return Err(bad());
             }
@@ -56,7 +64,11 @@ impl std::fmt::Display for Plan {
         if self.picks.is_empty() {
             return f.write_str("default");
         }
-        let picks: Vec<String> = self.picks.iter().map(|(step, lane)| format!("{step}:{lane}")).collect();
+        let picks: Vec<String> = self
+            .picks
+            .iter()
+            .map(|(step, lane)| format!("{step}:{lane}"))
+            .collect();
         return f.write_str(&picks.join(","));
     }
 }
@@ -83,7 +95,9 @@ impl Outcome {
     /// How the run failed, if it did. An exit code that main returns is an
     /// answer, not a failure.
     pub fn crash(&self) -> Option<String> {
-        let crashed = self.exit == "deadlock" || self.exit.starts_with("panic") || self.exit.starts_with("signal");
+        let crashed = self.exit == "deadlock"
+            || self.exit.starts_with("panic")
+            || self.exit.starts_with("signal");
         let mut parts = self.failures.clone();
         parts.dedup();
         if crashed {
@@ -98,15 +112,33 @@ impl Outcome {
 
     /// `Account.balance` and whatever else differs between the final states.
     pub fn differing_fields(&self, other: &Self) -> Vec<String> {
-        let (mine, theirs) = (minus(&self.state, &other.state), minus(&other.state, &self.state));
+        let (mine, theirs) = (
+            minus(&self.state, &other.state),
+            minus(&other.state, &self.state),
+        );
         let parts = |text: &str| {
             let (name, fields) = text.split_once(" { ")?;
-            return Some((name.to_owned(), fields.trim_end_matches(" }").split(", ").map(str::to_owned).collect::<Vec<_>>()));
+            return Some((
+                name.to_owned(),
+                fields
+                    .trim_end_matches(" }")
+                    .split(", ")
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>(),
+            ));
         };
         let mut out = Vec::new();
         for (name, fields) in mine.iter().filter_map(|text| parts(text)) {
-            for (_, others) in theirs.iter().filter_map(|text| parts(text)).filter(|(other, _)| *other == name) {
-                let unlike = fields.iter().zip(&others).filter(|(a, b)| a != b).filter_map(|(a, _)| a.split_once(" = "));
+            for (_, others) in theirs
+                .iter()
+                .filter_map(|text| parts(text))
+                .filter(|(other, _)| *other == name)
+            {
+                let unlike = fields
+                    .iter()
+                    .zip(&others)
+                    .filter(|(a, b)| a != b)
+                    .filter_map(|(a, _)| a.split_once(" = "));
                 out.extend(unlike.map(|(field, _)| format!("{name}.{field}")));
             }
         }
@@ -117,13 +149,28 @@ impl Outcome {
     pub fn unlike(&self, other: &Self) -> String {
         let mut parts = Vec::new();
         if self.exit != other.exit {
-            parts.push(if self.exit == "deadlock" || self.exit.contains(' ') { self.exit.clone() } else { format!("exit {}", self.exit) });
+            parts.push(if self.exit == "deadlock" || self.exit.contains(' ') {
+                self.exit.clone()
+            } else {
+                format!("exit {}", self.exit)
+            });
         }
-        for (mine, theirs) in [(&self.failures, &other.failures), (&self.state, &other.state), (&self.output, &other.output)] {
+        for (mine, theirs) in [
+            (&self.failures, &other.failures),
+            (&self.state, &other.state),
+            (&self.output, &other.output),
+        ] {
             parts.extend(minus(mine, theirs));
         }
         if parts.is_empty() {
-            parts.push(if self.failed() { "nothing else" } else { "no failure" }.into());
+            parts.push(
+                if self.failed() {
+                    "nothing else"
+                } else {
+                    "no failure"
+                }
+                .into(),
+            );
         }
         return parts.join("; ");
     }
@@ -174,27 +221,37 @@ impl Program {
         let idle = self.idle.lock().expect("runner").pop();
         let mut server = match idle {
             Some(server) => server,
-            None => {
-                Server::start(&self.binary, &self.input.args, self.coverage)?
-            }
+            None => Server::start(&self.binary, &self.input.args, self.coverage)?,
         };
         let raw = server.run(plan, self.turns, &input.stdin, self.timeout)?;
         self.idle.lock().expect("runner").push(server);
-        let raw = raw.ok_or_else(|| format!("the program was still running after {:?} (--timeout)", self.timeout))?;
+        let raw = raw.ok_or_else(|| {
+            format!(
+                "the program was still running after {:?} (--timeout)",
+                self.timeout
+            )
+        })?;
         if raw.trace.is_empty() {
-            return Err(format!("the program did not start under control: {}", raw.stderr.trim()));
+            return Err(format!(
+                "the program did not start under control: {}",
+                raw.stderr.trim()
+            ));
         }
         let trace = Trace::parse(&raw.trace)?;
         let exit = match (raw.exit.as_str(), trace.stopped) {
             ("97", Some(Stopped::Deadlock)) => "deadlock".to_owned(),
             ("98", Some(Stopped::Turns)) => "turn limit".to_owned(),
             // What main reports for a panic, or an error that nothing caught.
-            ("1", _) if raw.stderr.lines().any(|line| line == "source root failed") => "panic in main".to_owned(),
+            ("1", _) if raw.stderr.lines().any(|line| line == "source root failed") => {
+                "panic in main".to_owned()
+            }
             (other, _) => other.to_owned(),
         };
         return Ok(Run {
             outcome: outcome(&trace, exit, &raw.stdout),
-            text: raw.trace.bytes().fold(0xcbf2_9ce4_8422_2325, |sum, byte| (sum ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)),
+            text: raw.trace.bytes().fold(0xcbf2_9ce4_8422_2325, |sum, byte| {
+                (sum ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+            }),
             trace,
             stderr: raw.stderr,
             coverage: raw.coverage,
@@ -208,7 +265,11 @@ fn outcome(trace: &Trace, exit: String, stdout: &str) -> Outcome {
     for event in trace.turns.iter().flat_map(|turn| &turn.events) {
         match event {
             // What one that was cut short left undone shows in the state.
-            Event::End { frame, ok: false, cut: false } => failures.push(match trace.frames.get(frame) {
+            Event::End {
+                frame,
+                ok: false,
+                cut: false,
+            } => failures.push(match trace.frames.get(frame) {
                 Some(info) => {
                     let name = trace.type_name(info.actor);
                     match info.role {
@@ -225,7 +286,12 @@ fn outcome(trace: &Trace, exit: String, stdout: &str) -> Outcome {
                     2 => "was closed",
                     _ => "had ended",
                 };
-                *refused.entry(format!("a message to {} was refused because it {why}", trace.type_name(*actor))).or_default() += 1;
+                *refused
+                    .entry(format!(
+                        "a message to {} was refused because it {why}",
+                        trace.type_name(*actor)
+                    ))
+                    .or_default() += 1;
             }
             _ => {}
         }
@@ -249,13 +315,27 @@ fn outcome(trace: &Trace, exit: String, stdout: &str) -> Outcome {
             format!("{} {{ {} }}", trace.type_name(*actor), fields.join(", "))
         })
         .filter(|text| !text.ends_with("{  }"))
-        .chain(refused.into_iter().map(|(text, count)| if count == 1 { text } else { format!("{text} ({count} times)") }))
+        .chain(refused.into_iter().map(|(text, count)| {
+            if count == 1 {
+                text
+            } else {
+                format!("{text} ({count} times)")
+            }
+        }))
         .collect();
     failures.sort();
     state.sort();
-    let mut output: Vec<String> = stdout.lines().map(|line| format!("prints {line:?}")).collect();
+    let mut output: Vec<String> = stdout
+        .lines()
+        .map(|line| format!("prints {line:?}"))
+        .collect();
     output.sort();
-    return Outcome { exit, failures, state, output };
+    return Outcome {
+        exit,
+        failures,
+        state,
+        output,
+    };
 }
 
 pub fn show(ty: &str, value: i64) -> String {
@@ -283,8 +363,16 @@ mod tests {
 
     #[test]
     fn outcomes_name_only_what_differs() {
-        let one = Outcome { exit: "0".into(), state: vec!["A { x = 1 }".into(), "B { y = 1 }".into()], ..Outcome::default() };
-        let two = Outcome { exit: "0".into(), state: vec!["A { x = 2 }".into(), "B { y = 1 }".into()], ..Outcome::default() };
+        let one = Outcome {
+            exit: "0".into(),
+            state: vec!["A { x = 1 }".into(), "B { y = 1 }".into()],
+            ..Outcome::default()
+        };
+        let two = Outcome {
+            exit: "0".into(),
+            state: vec!["A { x = 2 }".into(), "B { y = 1 }".into()],
+            ..Outcome::default()
+        };
         assert_eq!(one.unlike(&two), "A { x = 1 }");
         assert_eq!(one.unlike(&one), "no failure");
         assert_eq!(one.differing_fields(&two), ["A.x"]);
