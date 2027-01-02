@@ -10,25 +10,52 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const LIMITS: Limits = Limits { schedules: 20_000, time: Duration::from_secs(60), jobs: 4, seed: 1, any_exit: false };
+const LIMITS: Limits = Limits {
+    schedules: 20_000,
+    time: Duration::from_secs(60),
+    jobs: 4,
+    seed: 1,
+    any_exit: false,
+};
 
 const PROGRAMS: [(&str, Option<(Class, &str)>); 26] = [
     ("racy/after-columns", Some((Class::Order, "Log.last"))),
     ("racy/array-order", Some((Class::Order, "Log.lines"))),
     ("safe/array-order", None),
-    ("racy/deadlock", Some((Class::Deadlock, "waits for a value in channel"))),
-    ("racy/isolated", Some((Class::LostUpdate, "Account.balance"))),
+    (
+        "racy/deadlock",
+        Some((Class::Deadlock, "waits for a value in channel")),
+    ),
+    (
+        "racy/isolated",
+        Some((Class::LostUpdate, "Account.balance")),
+    ),
     ("racy/last-writer", Some((Class::Order, "Cell.value"))),
     ("racy/long-sleep", Some((Class::Timing, ""))),
-    ("racy/lost-update", Some((Class::LostUpdate, "Account.balance"))),
-    ("racy/lost-update-array", Some((Class::LostUpdate, "Stock.counts"))),
+    (
+        "racy/lost-update",
+        Some((Class::LostUpdate, "Account.balance")),
+    ),
+    (
+        "racy/lost-update-array",
+        Some((Class::LostUpdate, "Stock.counts")),
+    ),
     ("racy/mailbox-overflow", Some((Class::Overflow, "Sink"))),
     ("racy/oversold", Some((Class::StaleDecision, "Seats.free"))),
-    ("racy/reentrant-array", Some((Class::LostUpdate, "Stock.counts"))),
-    ("racy/reentrant-scan", Some((Class::LostUpdate, "Stock.counts"))),
+    (
+        "racy/reentrant-array",
+        Some((Class::LostUpdate, "Stock.counts")),
+    ),
+    (
+        "racy/reentrant-scan",
+        Some((Class::LostUpdate, "Stock.counts")),
+    ),
     ("racy/restart-cleanup", Some((Class::Timing, "Worker.done"))),
     ("racy/send-after-stop", Some((Class::Shutdown, "Sink"))),
-    ("racy/sleep-is-not-a-lock", Some((Class::Timing, "Worker.ready"))),
+    (
+        "racy/sleep-is-not-a-lock",
+        Some((Class::Timing, "Worker.ready")),
+    ),
     ("racy/use-before-ready", Some((Class::Order, "Cache.value"))),
     ("safe/array-elements", None),
     ("safe/array-scan", None),
@@ -42,22 +69,40 @@ const PROGRAMS: [(&str, Option<(Class, &str)>); 26] = [
 ];
 
 fn source(name: &str) -> PathBuf {
-    return PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/programs").join(format!("{name}.atto"));
+    return PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/programs")
+        .join(format!("{name}.atto"));
 }
 
 fn program(tools: &Toolchain, name: &str, work: &Path) -> Program {
     let work = work.join(name);
     let binary = tools.build(&source(name), &work, false, true).unwrap();
-    return Program { binary, work, input: Input::default(), timeout: Duration::from_secs(60), turns: 20000, coverage: false, idle: Default::default() };
+    return Program {
+        binary,
+        work,
+        input: Input::default(),
+        timeout: Duration::from_secs(60),
+        turns: 20000,
+        coverage: false,
+        idle: Default::default(),
+    };
 }
 
 /// Random orders are chosen without any analysis, so they check the claim
 /// that the exploration saw everything that can come out.
 fn outcomes_of_random_orders(program: &Program) -> BTreeSet<Outcome> {
     let seeds: Vec<u64> = (1..=300).collect();
-    return parallel(4, &seeds, |seed| program.run(&Plan { picks: Vec::new(), seed: Some(*seed) }).unwrap().outcome)
-        .into_iter()
-        .collect();
+    return parallel(4, &seeds, |seed| {
+        program
+            .run(&Plan {
+                picks: Vec::new(),
+                seed: Some(*seed),
+            })
+            .unwrap()
+            .outcome
+    })
+    .into_iter()
+    .collect();
 }
 
 #[test]
@@ -71,18 +116,33 @@ fn planted_races_are_found_and_fixed_programs_pass() {
         let program = program(&tools, name, work.path());
         let result = explore(&program, LIMITS).unwrap();
         assert!(result.exhaustive, "{name}: {:?}", result.limits);
-        let found: Vec<_> = result.findings.iter().map(|one| (one.key.class, one.key.subject.as_str())).collect();
+        let found: Vec<_> = result
+            .findings
+            .iter()
+            .map(|one| (one.key.class, one.key.subject.as_str()))
+            .collect();
         match expected {
             None => assert!(found.is_empty(), "{name}: {found:?}"),
             Some((class, subject)) => {
-                assert!(matches!(found[..], [(one, on)] if one == *class && on.contains(subject)), "{name}: {found:?}");
+                assert!(
+                    matches!(found[..], [(one, on)] if one == *class && on.contains(subject)),
+                    "{name}: {found:?}"
+                );
                 let finding = &result.findings[0];
                 let again = program.run(&finding.plan).unwrap();
-                assert_eq!((again.text, &again.outcome), (finding.text, &finding.outcome), "{name}: replay");
+                assert_eq!(
+                    (again.text, &again.outcome),
+                    (finding.text, &finding.outcome),
+                    "{name}: replay"
+                );
             }
         }
         let random = outcomes_of_random_orders(&program);
-        assert!(random.is_subset(&result.seen), "{name}: random orders reached more: {:?}", random.difference(&result.seen));
+        assert!(
+            random.is_subset(&result.seen),
+            "{name}: random orders reached more: {:?}",
+            random.difference(&result.seen)
+        );
         // Those lose the update in every order, so no two orders differ.
         let varies = expected.is_some() && !name.contains("reentrant");
         assert_eq!(varies, result.seen.len() > 1, "{name}");
@@ -96,10 +156,17 @@ fn planted_races_are_found_and_fixed_programs_pass() {
 fn a_receive_that_is_cut_short_did_not_fail() {
     let tools = Toolchain::find(Wanted::default()).unwrap();
     let work = tempfile::tempdir().unwrap();
-    for name in ["end/main-fails", "end/slow-cleanup", "end/throw-during-cleanup"] {
+    for name in [
+        "end/main-fails",
+        "end/slow-cleanup",
+        "end/throw-during-cleanup",
+    ] {
         let result = explore(&program(&tools, name, work.path()), LIMITS).unwrap();
         let found: Vec<_> = result.findings.iter().map(|one| one.key.class).collect();
-        assert!(result.exhaustive && matches!(found[..], [Class::Failure]), "{name}: {found:?}");
+        assert!(
+            result.exhaustive && matches!(found[..], [Class::Failure]),
+            "{name}: {found:?}"
+        );
         assert_eq!(result.seen.len(), 1, "{name}: {:?}", result.seen);
     }
 }
@@ -111,19 +178,35 @@ fn a_receive_that_is_cut_short_did_not_fail() {
 fn a_plan_means_one_run_when_cleanup_hangs() {
     let tools = Toolchain::find(Wanted::default()).unwrap();
     let work = tempfile::tempdir().unwrap();
-    for name in ["end/cleanup-hangs", "end/cleanup-waits-forever", "end/slow-cleanup"] {
+    for name in [
+        "end/cleanup-hangs",
+        "end/cleanup-waits-forever",
+        "end/slow-cleanup",
+    ] {
         let program = program(&tools, name, work.path());
         for seed in 0..25 {
-            let plan = Plan { picks: Vec::new(), seed: (seed > 0).then_some(seed) };
+            let plan = Plan {
+                picks: Vec::new(),
+                seed: (seed > 0).then_some(seed),
+            };
             let runs = parallel(4, &[0; 12], |_| program.run(&plan).unwrap());
-            assert!(runs.iter().all(|run| run.text == runs[0].text), "{name}: plan {seed} has several runs");
+            assert!(
+                runs.iter().all(|run| run.text == runs[0].text),
+                "{name}: plan {seed} has several runs"
+            );
             assert_eq!(runs[0].trace.stopped, None, "{name}: plan {seed}");
         }
     }
 }
 
 fn fuzz_limits(jobs: usize, orders: bool) -> super::fuzz::Limits {
-    return super::fuzz::Limits { cases: 40_000, time: Duration::from_secs(60), jobs, seed: 1, orders };
+    return super::fuzz::Limits {
+        cases: 40_000,
+        time: Duration::from_secs(60),
+        jobs,
+        seed: 1,
+        orders,
+    };
 }
 
 #[test]
@@ -132,14 +215,24 @@ fn coverage_leads_the_fuzzer_through_a_parser() {
     let tools = Toolchain::find(Wanted::default()).unwrap();
     let work = tempfile::tempdir().unwrap();
     let mut program = program(&tools, "fuzz/parser", work.path());
-    program.binary = tools.build(&source("fuzz/parser"), &work.path().join("covered"), true, false).unwrap();
+    program.binary = tools
+        .build(
+            &source("fuzz/parser"),
+            &work.path().join("covered"),
+            true,
+            false,
+        )
+        .unwrap();
     program.coverage = true;
     let text = std::fs::read_to_string(source("fuzz/parser")).unwrap();
     let found = super::fuzz::fuzz(&program, &text, Vec::new(), fuzz_limits(4, false)).unwrap();
     let failure = found.failure.expect("no input reached the panic");
     assert_eq!(failure.kind, "panic in main");
     let lines: Vec<&[u8]> = failure.input.split(|byte| *byte == b'\n').collect();
-    assert!(matches!(lines[..], [b"strict", last] if last.starts_with(b"limit=") && last.len() == 23), "{lines:?}");
+    assert!(
+        matches!(lines[..], [b"strict", last] if last.starts_with(b"limit=") && last.len() == 23),
+        "{lines:?}"
+    );
 }
 
 /// A step of the scheduler once looked at every wait there could be, and a run
@@ -149,7 +242,10 @@ fn coverage_leads_the_fuzzer_through_a_parser() {
 fn a_run_with_thousands_of_turns_is_fast() {
     let tools = Toolchain::find(Wanted::default()).unwrap();
     let work = tempfile::tempdir().unwrap();
-    let program = Program { timeout: Duration::from_secs(20), ..program(&tools, "end/polls", work.path()) };
+    let program = Program {
+        timeout: Duration::from_secs(20),
+        ..program(&tools, "end/polls", work.path())
+    };
     let run = program.run(&Plan::default()).unwrap();
     assert_eq!(run.outcome.exit, "0");
     assert_eq!(run.outcome.state, ["Counter { polls = 6000 }"]);
@@ -162,9 +258,23 @@ fn a_spent_budget_ends_the_search_after_one_run() {
     let tools = Toolchain::find(Wanted::default()).unwrap();
     let work = tempfile::tempdir().unwrap();
     let program = program(&tools, "racy/restart-cleanup", work.path());
-    let result = super::explore::explore(&program, Limits { time: Duration::ZERO, ..LIMITS }).unwrap();
+    let result = super::explore::explore(
+        &program,
+        Limits {
+            time: Duration::ZERO,
+            ..LIMITS
+        },
+    )
+    .unwrap();
     assert_eq!((result.runs, result.exhaustive), (1, false));
-    assert!(result.limits.iter().any(|limit| limit.contains("time budget")), "{:?}", result.limits);
+    assert!(
+        result
+            .limits
+            .iter()
+            .any(|limit| limit.contains("time budget")),
+        "{:?}",
+        result.limits
+    );
 }
 
 /// Otherwise a seed does not say which inputs a search tries.
@@ -175,29 +285,62 @@ fn a_seed_means_one_search() {
     let work = tempfile::tempdir().unwrap();
     for name in ["fuzz/parser", "fuzz/commands"] {
         let mut program = program(&tools, name, work.path());
-        program.binary = tools.build(&source(name), &work.path().join("covered"), true, false).unwrap();
+        program.binary = tools
+            .build(&source(name), &work.path().join("covered"), true, false)
+            .unwrap();
         program.coverage = true;
         for stdin in [&b""[..], b"strict\nlimit=1\n", b"12\n7\n"] {
-            let input = Input { args: Vec::new(), stdin: stdin.to_vec() };
+            let input = Input {
+                args: Vec::new(),
+                stdin: stdin.to_vec(),
+            };
             let learned: Vec<Vec<u64>> = (0..4)
                 .map(|_| {
                     program.idle.lock().unwrap().clear(); // another copy, at other addresses
-                    return super::fuzz::features(&program.run_with(&Plan::default(), &input).unwrap());
+                    return super::fuzz::features(
+                        &program.run_with(&Plan::default(), &input).unwrap(),
+                    );
                 })
                 .collect();
-            assert!(learned.iter().all(|one| *one == learned[0]), "{name}: copies of the program differ for {stdin:?}");
+            assert!(
+                learned.iter().all(|one| *one == learned[0]),
+                "{name}: copies of the program differ for {stdin:?}"
+            );
         }
         let text = std::fs::read_to_string(source(name)).unwrap();
         let search = |jobs| {
             program.idle.lock().unwrap().clear();
-            let found = super::fuzz::fuzz(&program, &text, Vec::new(), super::fuzz::Limits { cases: 1_000, time: Duration::from_secs(600), ..fuzz_limits(jobs, true) }).unwrap();
-            return (found.cases, found.features, found.edges, found.failure.map(|failure| failure.input), found.corpus);
+            let found = super::fuzz::fuzz(
+                &program,
+                &text,
+                Vec::new(),
+                super::fuzz::Limits {
+                    cases: 1_000,
+                    time: Duration::from_secs(600),
+                    ..fuzz_limits(jobs, true)
+                },
+            )
+            .unwrap();
+            return (
+                found.cases,
+                found.features,
+                found.edges,
+                found.failure.map(|failure| failure.input),
+                found.corpus,
+            );
         };
         let first = search(1);
         for jobs in [4, 8] {
             let again = search(jobs);
-            assert_eq!((again.0, again.1, again.2, &again.3), (first.0, first.1, first.2, &first.3), "{name} with {jobs} jobs");
-            assert!(again.4 == first.4, "{name} with {jobs} jobs: another corpus");
+            assert_eq!(
+                (again.0, again.1, again.2, &again.3),
+                (first.0, first.1, first.2, &first.3),
+                "{name} with {jobs} jobs"
+            );
+            assert!(
+                again.4 == first.4,
+                "{name} with {jobs} jobs: another corpus"
+            );
         }
     }
 }
@@ -208,17 +351,35 @@ fn a_race_that_needs_the_right_input_is_found() {
     let tools = Toolchain::find(Wanted::default()).unwrap();
     let work = tempfile::tempdir().unwrap();
     let program = program(&tools, "fuzz/commands", work.path());
-    assert!(explore(&program, LIMITS).unwrap().findings.is_empty(), "without input nothing happens");
+    assert!(
+        explore(&program, LIMITS).unwrap().findings.is_empty(),
+        "without input nothing happens"
+    );
     let text = std::fs::read_to_string(source("fuzz/commands")).unwrap();
-    let limits = super::fuzz::Limits { cases: 3000, ..fuzz_limits(4, true) };
+    let limits = super::fuzz::Limits {
+        cases: 3000,
+        ..fuzz_limits(4, true)
+    };
     let found = super::fuzz::fuzz(&program, &text, Vec::new(), limits).unwrap();
     let races: Vec<Class> = found
         .corpus
         .iter()
         .take(16)
         .flat_map(|stdin| {
-            let input = Input { args: Vec::new(), stdin: stdin.clone() };
-            super::explore::explore_with(&program, &input, Limits { schedules: 200, ..LIMITS }).unwrap().findings
+            let input = Input {
+                args: Vec::new(),
+                stdin: stdin.clone(),
+            };
+            super::explore::explore_with(
+                &program,
+                &input,
+                Limits {
+                    schedules: 200,
+                    ..LIMITS
+                },
+            )
+            .unwrap()
+            .findings
         })
         .map(|finding| finding.key.class)
         .collect();
@@ -235,7 +396,10 @@ fn elements_of_an_array_are_seen_like_fields() {
     let plain = program(&tools, "random/steps", work.path());
     let mut text = std::fs::read_to_string(source("random/steps")).unwrap();
     for (from, to) in [
-        ("let int x = 1;\n  let int y = 0;", "let Array<int> xy = [1, 0];"),
+        (
+            "let int x = 1;\n  let int y = 0;",
+            "let Array<int> xy = [1, 0];",
+        ),
         ("let int z = 0;", "let Array<int> zs = [0];"),
         ("s.x = s.x * 2 + 1;", "s.xy.set(0, s.xy[0] * 2 + 1);"),
         ("s.y = s.y + 1;", "s.xy.set(1, s.xy[1] + 1);"),
@@ -255,28 +419,59 @@ fn elements_of_an_array_are_seen_like_fields() {
     let root = work.path().canonicalize().unwrap();
     let (file, dir) = (root.join("arrays.atto"), root.join("arrays"));
     std::fs::write(&file, text).unwrap();
-    let arrays = Program { binary: tools.build(&file, &dir, false, true).unwrap(), work: dir, ..program(&tools, "random/steps", work.path()) };
-    let of = |program: &Program, plan: &Plan, input: &Input| -> BTreeSet<(Kind, i64, String, bool)> {
-        let run = program.run_with(plan, input).unwrap();
-        let name = |actor, field| match run.trace.field(actor, field).unwrap().name.as_str() {
-            "x" | "y" => "xy".into(),
-            "z" => "zs".into(),
-            other => other.to_owned(),
-        };
-        return overlaps(&run.trace).iter().map(|one| (one.kind, one.actor, name(one.actor, one.field), one.visible)).collect();
+    let arrays = Program {
+        binary: tools.build(&file, &dir, false, true).unwrap(),
+        work: dir,
+        ..program(&tools, "random/steps", work.path())
     };
+    let of =
+        |program: &Program, plan: &Plan, input: &Input| -> BTreeSet<(Kind, i64, String, bool)> {
+            let run = program.run_with(plan, input).unwrap();
+            let name = |actor, field| match run.trace.field(actor, field).unwrap().name.as_str() {
+                "x" | "y" => "xy".into(),
+                "z" => "zs".into(),
+                other => other.to_owned(),
+            };
+            return overlaps(&run.trace)
+                .iter()
+                .map(|one| (one.kind, one.actor, name(one.actor, one.field), one.visible))
+                .collect();
+        };
     let cases: Vec<u64> = (1..=400).collect();
     let found = parallel(4, &cases, |seed| {
         let pick = |at: u64, n: u64| super::order::hash(&[*seed, at]) % n;
-        let line = |at| format!("{}{}\n", ["l", "a", "b"][pick(at, 3) as usize], 1 + pick(at + 100, if pick(at, 3) == 0 { 6 } else { 9 }));
-        let input = Input { args: Vec::new(), stdin: (0..3 + pick(0, 4)).map(|at| line(at + 1)).collect::<String>().into_bytes() };
-        let plan = Plan { picks: Vec::new(), seed: Some(*seed) };
+        let line = |at| {
+            format!(
+                "{}{}\n",
+                ["l", "a", "b"][pick(at, 3) as usize],
+                1 + pick(at + 100, if pick(at, 3) == 0 { 6 } else { 9 })
+            )
+        };
+        let input = Input {
+            args: Vec::new(),
+            stdin: (0..3 + pick(0, 4))
+                .map(|at| line(at + 1))
+                .collect::<String>()
+                .into_bytes(),
+        };
+        let plan = Plan {
+            picks: Vec::new(),
+            seed: Some(*seed),
+        };
         let one = of(&plain, &plan, &input);
-        assert_eq!(one, of(&arrays, &plan, &input), "{:?} with random:{seed}", String::from_utf8_lossy(&input.stdin));
+        assert_eq!(
+            one,
+            of(&arrays, &plan, &input),
+            "{:?} with random:{seed}",
+            String::from_utf8_lossy(&input.stdin)
+        );
         return one.len();
     });
     let some = found.iter().filter(|count| **count > 0).count();
-    eprintln!("{some} of {} runs have overlaps, the same with arrays", found.len());
+    eprintln!(
+        "{some} of {} runs have overlaps, the same with arrays",
+        found.len()
+    );
     assert!(some >= 40, "too few overlaps to say anything: {some}");
 }
 
@@ -287,8 +482,16 @@ fn elements_of_an_array_are_seen_like_fields() {
 #[test]
 #[ignore = "needs ATTO_COMPILER and ATTO_RUNTIME_DIR"]
 fn random_programs_have_no_results_that_the_exploration_misses() {
-    let setting = |name: &str, otherwise: u64| std::env::var(name).ok().and_then(|text| text.parse().ok()).unwrap_or(otherwise);
-    let (time, first) = (Duration::from_secs(setting("ATTO_RACE_SECONDS", 30)), setting("ATTO_RACE_SEED", 1));
+    let setting = |name: &str, otherwise: u64| {
+        std::env::var(name)
+            .ok()
+            .and_then(|text| text.parse().ok())
+            .unwrap_or(otherwise)
+    };
+    let (time, first) = (
+        Duration::from_secs(setting("ATTO_RACE_SECONDS", 30)),
+        setting("ATTO_RACE_SEED", 1),
+    );
     let tools = Toolchain::find(Wanted::default()).unwrap();
     let work = tempfile::tempdir().unwrap();
     let program = program(&tools, "random/steps", work.path());
@@ -305,8 +508,15 @@ fn random_programs_have_no_results_that_the_exploration_misses() {
             3..=6 => format!("a{}\n", 1 + pick(at * 2 + 2, 9)),
             _ => format!("b{}\n", 1 + pick(at * 2 + 2, 9)),
         });
-        let input = Input { args: Vec::new(), stdin: lines.collect::<String>().into_bytes() };
-        let limits = Limits { schedules: 20_000, time: Duration::from_secs(15), ..LIMITS };
+        let input = Input {
+            args: Vec::new(),
+            stdin: lines.collect::<String>().into_bytes(),
+        };
+        let limits = Limits {
+            schedules: 20_000,
+            time: Duration::from_secs(15),
+            ..LIMITS
+        };
         let result = super::explore::explore_with(&program, &input, limits).unwrap();
         if !result.exhaustive {
             stopped += 1;
@@ -314,17 +524,43 @@ fn random_programs_have_no_results_that_the_exploration_misses() {
         }
         complete += 1;
         racy += usize::from(result.seen.len() > 1);
-        assert_eq!(result.seen.len() > 1, !result.findings.is_empty(), "{:?}", String::from_utf8_lossy(&input.stdin));
+        assert_eq!(
+            result.seen.len() > 1,
+            !result.findings.is_empty(),
+            "{:?}",
+            String::from_utf8_lossy(&input.stdin)
+        );
         let seeds: Vec<u64> = (1..=150).collect();
-        let random = parallel(4, &seeds, |seed| program.run_with(&Plan { picks: Vec::new(), seed: Some(*seed) }, &input).unwrap().outcome);
+        let random = parallel(4, &seeds, |seed| {
+            program
+                .run_with(
+                    &Plan {
+                        picks: Vec::new(),
+                        seed: Some(*seed),
+                    },
+                    &input,
+                )
+                .unwrap()
+                .outcome
+        });
         for (at, outcome) in random.into_iter().enumerate() {
             if !result.seen.contains(&outcome) {
-                wrong.push(format!("{:?} with random:{} after {} runs: {outcome:?}", String::from_utf8_lossy(&input.stdin), at + 1, result.runs));
+                wrong.push(format!(
+                    "{:?} with random:{} after {} runs: {outcome:?}",
+                    String::from_utf8_lossy(&input.stdin),
+                    at + 1,
+                    result.runs
+                ));
                 break;
             }
         }
     }
     eprintln!("{complete} programs explored completely, {racy} of them with races; {stopped} were too big");
-    assert!(wrong.is_empty(), "{} programs: {:#?}", wrong.len(), &wrong[..wrong.len().min(5)]);
+    assert!(
+        wrong.is_empty(),
+        "{} programs: {:#?}",
+        wrong.len(),
+        &wrong[..wrong.len().min(5)]
+    );
     assert!(complete >= 5, "too few programs to say anything");
 }
