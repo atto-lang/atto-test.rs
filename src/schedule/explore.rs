@@ -90,6 +90,8 @@ pub struct Exploration {
     /// Runs that differ in more than the order of independent turns.
     pub orders: usize,
     pub seen: BTreeSet<Outcome>,
+    /// How each run ended and exactly what it printed.
+    pub printed: BTreeSet<(String, String)>,
     /// Every order was seen that the analysis can tell apart.
     pub exhaustive: bool,
     pub findings: Vec<Finding>,
@@ -228,7 +230,7 @@ pub fn explore_with(
             }
             return Some(program.run_with(plan, input).and_then(|run| {
                 followed(plan, &run.trace)?;
-                return Ok((study(&run), run.trace));
+                return Ok((study(&run), run.trace, run.stdout));
             }));
         });
         for ((plan, parent), result) in plans.into_iter().zip(results) {
@@ -238,7 +240,7 @@ pub fn explore_with(
                 continue;
             };
             out.runs += 1;
-            let (study, trace) = match result {
+            let (study, trace, stdout) = match result {
                 Ok(done) => done,
                 Err(error) if nodes.is_empty() => return Err(error),
                 Err(error) => {
@@ -251,6 +253,7 @@ pub fn explore_with(
                     continue;
                 }
             };
+            out.printed.insert((study.outcome.exit.clone(), stdout));
             out.exhaustive &= study.limit.is_none();
             out.limits.extend(study.limit);
             let at = nodes.len();

@@ -1,7 +1,7 @@
 // Check-then-act. The seat check is made before the payment await, and the
 // decrement after it uses that stale decision: two buyers get one seat.
 define actor Seats as
-  let int free = 1;
+  state { let int free = 1; }
   susp receive(ActorMail<int> mail): void using state.read, state.write {
     val int free = self.handle_state(critical-read |s| -> s.free);
     if free > 0 do

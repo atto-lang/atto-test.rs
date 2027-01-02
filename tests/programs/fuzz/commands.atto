@@ -2,8 +2,10 @@
 // the account was opened.
 define enum Step { Open { amount: int }, Pay { amount: int }, }
 define actor Account as
-  let bool open = false;
-  let int balance = 0;
+  state {
+    let bool open = false;
+    let int balance = 0;
+  }
   susp receive(ActorMail<Step> mail): void using state.read, state.write {
     do match mail.value over
       on Open { amount } -> { self.handle_state(critical-write |s| -> { s.open = true; s.balance = amount; }); }

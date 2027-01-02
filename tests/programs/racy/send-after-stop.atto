@@ -1,12 +1,12 @@
 // Shutdown race. Closer may stop Sink before Producer's message arrives.
 define actor Sink as
-  let int got = 0;
+  state { let int got = 0; }
   receive(ActorMail<int> mail): void using state.write {
     self.handle_state(critical-write |s| -> { s.got = s.got + mail.value; });
   }
 end
 define actor Producer as
-  let ActorRef<Sink> target;
+  state { let ActorRef<Sink> target; }
   init(ActorRef<Sink> target): void using state.write {
     self.handle_state(critical-write |s| -> { s.target = target; });
   }
@@ -16,7 +16,7 @@ define actor Producer as
   }
 end
 define actor Closer as
-  let ActorRef<Sink> target;
+  state { let ActorRef<Sink> target; }
   init(ActorRef<Sink> target): void using state.write {
     self.handle_state(critical-write |s| -> { s.target = target; });
   }

@@ -114,9 +114,17 @@ nothing left does the report say "every order that can matter".
 | `--schedule PLAN` | | run one order: `default`, `random:SEED` or the plan from a report |
 | `--report PATH` | `.atto/test/race-report.json` | where the JSON goes |
 | `--json` | | print the JSON |
+| `--printed PATH` | | write everything that the runs printed, for `--race` with one file |
 | `--no-index` | | do not hand the report to atto-index |
 
 Arguments for the program go after `--`.
+
+`--printed` writes a file for tools that know what the program may print, such as
+`atto-model-checker --actors --every`. Its first line is `atto-printed/1 every` if
+the search finished, and otherwise `atto-printed/1 some`. Then comes one line for
+each different text, as a JSON string, and how that run ended: an exit code,
+`deadlock`, or another reason such as `turn limit`. Unlike in the report, the order
+of printed lines counts here.
 
 To accept a race, name it in the manifest. It is still reported, as `allowed`,
 and no longer fails the test:
@@ -154,7 +162,11 @@ atto-index.rs.
 - It tests the input it was given. A race that needs other input is found only
   by `--fuzz --race`, if at all.
 - An actor or `main` is interrupted only where it can wait. Two sends in a row
-  by `main` without an `await` between them are one step.
+  by `main` without an `await` between them are one step. The normal runtime has no
+  such rule for `main`: what it sends arrives at once, and another thread can act on
+  it before the next line of `main`. So "every order that can matter" leaves out
+  those orders. For example, `main` lets a relay send to an actor and then stops that
+  actor. Here the message is always refused, but normally it can also arrive.
 - Actors of the older kinds (pipe and unary) run, but what they do is not
   described in detail, so races on their state are not explained.
 - Files, network and the real clock are outside its control. A program that uses

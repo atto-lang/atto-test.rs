@@ -2,8 +2,10 @@
 // message to one actor, and its number says what the receive does. Random input
 // therefore gives random little programs, without compiling each of them.
 define actor Leaf as
-  let int x = 1;
-  let int y = 0;
+  state {
+    let int x = 1;
+    let int y = 0;
+  }
   susp receive(ActorMail<int> mail): void using state.read, state.write {
     val int code = mail.value;
     if code == 1 do self.handle_state(critical-write |s| -> { s.x = s.x * 2 + 1; }); fi
@@ -32,8 +34,10 @@ define actor Leaf as
   }
 end
 define actor Mid as
-  let ActorRef<Leaf> leaf;
-  let int z = 0;
+  state {
+    let ActorRef<Leaf> leaf;
+    let int z = 0;
+  }
   init(ActorRef<Leaf> leaf): void using state.write {
     self.handle_state(critical-write |s| -> { s.leaf = leaf; });
   }

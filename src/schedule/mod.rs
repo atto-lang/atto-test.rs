@@ -34,6 +34,7 @@ struct Options {
     input: Input,
     stdin: Option<PathBuf>,
     report: Option<PathBuf>,
+    printed: Option<PathBuf>,
     index: bool,
     json: bool,
     allow: Vec<String>,
@@ -93,6 +94,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
         input: Input::default(),
         stdin: None,
         report: None,
+        printed: None,
         index: true,
         json: false,
         allow: Vec::new(),
@@ -165,6 +167,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
             "--corpus" => out.corpus = Some(value()?.into()),
             "--stdin" => out.stdin = Some(value()?.into()),
             "--report" => out.report = Some(value()?.into()),
+            "--printed" => out.printed = Some(value()?.into()),
             _ => {
                 return Err(format!(
                     "unsupported option for a program under test: {name}"
@@ -174,6 +177,9 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
     }
     if !out.fuzz && (seen.contains("--cases") || seen.contains("--corpus")) {
         return Err("--cases and --corpus need --fuzz".into());
+    }
+    if out.printed.is_some() && (out.fuzz || out.schedule.is_some() || out.files.len() != 1) {
+        return Err("--printed needs --race and exactly one file".into());
     }
     if out.fuzz && (out.schedule.is_some() || out.stdin.is_some()) {
         return Err("--fuzz makes the input and the schedule itself; use --race with --stdin and --schedule".into());
@@ -279,6 +285,10 @@ fn command(args: &[OsString]) -> Result<i32, String> {
         } else {
             race(&options, file, program)?
         };
+        if let (Some(file), Ok(result)) = (&options.printed, &one.result) {
+            std::fs::write(file, printed(result))
+                .map_err(|error| format!("{}: {error}", file.display()))?;
+        }
         if !options.json {
             print!("{}", summary(&options, &tools, &one));
         }
@@ -678,6 +688,16 @@ fn replay(options: &Options, program: &Program, plan: &Plan) -> Result<i32, Stri
         return Err("this schedule does not fit the program; was the source changed?".into());
     }
     return Ok(i32::from(run.outcome.failed()));
+}
+
+/// What every run printed, for a tool that knows what the program may print.
+fn printed(result: &Exploration) -> String {
+    let scope = if result.exhaustive { "every" } else { "some" };
+    let mut out = format!("atto-printed/1 {scope}\n");
+    for (exit, text) in &result.printed {
+        out += &format!("{} {exit}\n", report::quote(text));
+    }
+    return out;
 }
 
 /// Relative to the root when the file is inside it, as atto-index names files.

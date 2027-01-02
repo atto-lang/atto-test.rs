@@ -2,7 +2,7 @@
 // works when Loader's message reaches Cache first. It normally does.
 define enum Ask { Load { value: int }, Use, }
 define actor Cache as
-  let int value = 0;
+  state { let int value = 0; }
   receive(ActorMail<Ask> mail): void using state.read, state.write {
     do match mail.value over
       on Load { value } -> { self.handle_state(critical-write |s| -> { s.value = value; }); }
@@ -14,7 +14,7 @@ define actor Cache as
   }
 end
 define actor Loader as
-  let ActorRef<Cache> target;
+  state { let ActorRef<Cache> target; }
   init(ActorRef<Cache> target): void using state.write {
     self.handle_state(critical-write |s| -> { s.target = target; });
   }
@@ -24,7 +24,7 @@ define actor Loader as
   }
 end
 define actor Client as
-  let ActorRef<Cache> target;
+  state { let ActorRef<Cache> target; }
   init(ActorRef<Cache> target): void using state.write {
     self.handle_state(critical-write |s| -> { s.target = target; });
   }

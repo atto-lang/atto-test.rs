@@ -1,7 +1,7 @@
 // Lost update in an actor with threads of its own. While the order is chosen it
 // runs on the same carrier as the others, and its receives still overlap.
 define isolated actor Account as
-  let int balance = 100;
+  state { let int balance = 100; }
   susp receive(ActorMail<int> mail): void using state.read, state.write {
     val int before = self.handle_state(critical-read |s| -> s.balance);
     await process.sleep_async(5);
@@ -9,7 +9,7 @@ define isolated actor Account as
   }
 end
 define actor Teller as
-  let ActorRef<Account> target;
+  state { let ActorRef<Account> target; }
   init(ActorRef<Account> target): void using state.write {
     self.handle_state(critical-write |s| -> { s.target = target; });
   }

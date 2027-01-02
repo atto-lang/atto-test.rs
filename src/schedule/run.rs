@@ -196,6 +196,7 @@ pub struct Run {
     pub trace: Trace,
     pub text: u64,
     pub outcome: Outcome,
+    pub stdout: String,
     pub stderr: String,
     /// The mapping that coverage.c describes.
     pub coverage: Option<Vec<u8>>,
@@ -249,6 +250,7 @@ impl Program {
         };
         return Ok(Run {
             outcome: outcome(&trace, exit, &raw.stdout),
+            stdout: raw.stdout,
             text: raw.trace.bytes().fold(0xcbf2_9ce4_8422_2325, |sum, byte| {
                 (sum ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
             }),

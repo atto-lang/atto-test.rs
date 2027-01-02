@@ -10,7 +10,7 @@ define actor Worker as
   state {
     let ActorRef<Log> log;
     let int open = 0;
-    let int done = 0;
+    let int finished = 0;
   }
   init(ActorRef<Log> log): void using state.write {
     self.handle_state(critical-write |s| -> { s.log = log; });
@@ -21,7 +21,7 @@ define actor Worker as
     self.handle_state(critical-write |s| -> { s.open = s.open + 1; });
     try {
       await process.sleep_async(5);
-      self.handle_state(critical-write |s| -> { s.done = s.done + 1; });
+      self.handle_state(critical-write |s| -> { s.finished = s.finished + 1; });
     } finally {
       self.handle_state(critical-write |s| -> { s.open = s.open - 1; });
       log.send(3);
