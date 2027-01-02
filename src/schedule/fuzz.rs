@@ -342,10 +342,14 @@ pub fn fuzz(
         if wave.is_empty() {
             break;
         }
+        // Runs can take seconds, so the time can end in the middle of these.
+        let first = out.cases == 0;
         let results = parallel(limits.jobs, &wave, |(input, plan)| {
-            program.run_with(plan, &with(input.clone()))
+            let run = first || started.elapsed() < limits.time;
+            return run.then(|| program.run_with(plan, &with(input.clone())));
         });
         for ((input, plan), result) in wave.into_iter().zip(results) {
+            let Some(result) = result else { continue };
             out.cases += 1;
             let run = result?;
             if let Some(kind) = run.outcome.crash() {
@@ -381,7 +385,8 @@ pub fn fuzz(
         }
     }
     if let Some(found) = out.failure.take() {
-        out.failure = Some(shrink(program, found, limits.jobs));
+        let enough = started + limits.time.max(started.elapsed()) + limits.time / 2;
+        out.failure = Some(shrink(program, found, limits.jobs, enough));
     }
     out.features = known.len();
     corpus.sort_by_key(|(new, input)| (std::cmp::Reverse(*new), input.len()));
@@ -390,8 +395,9 @@ pub fn fuzz(
     return Ok(out);
 }
 
-/// Removes what the failure does not need, then makes bytes plain.
-fn shrink(program: &Program, found: Failure, jobs: usize) -> Failure {
+/// Removes what the failure does not need, then makes bytes plain. It tries
+/// until `enough`. The input is then longer than it could be, but still fails.
+pub fn shrink(program: &Program, found: Failure, jobs: usize, enough: Instant) -> Failure {
     let plans: Vec<Plan> = [Plan::default(), found.plan.clone()]
         .into_iter()
         .chain((1..=6).map(|seed| Plan {
@@ -412,12 +418,13 @@ fn shrink(program: &Program, found: Failure, jobs: usize) -> Failure {
         return plans
             .iter()
             .find(|plan| {
-                program
-                    .run_with(plan, &input)
-                    .ok()
-                    .and_then(|run| run.outcome.crash())
-                    .as_ref()
-                    == Some(&found.kind)
+                Instant::now() < enough
+                    && program
+                        .run_with(plan, &input)
+                        .ok()
+                        .and_then(|run| run.outcome.crash())
+                        .as_ref()
+                        == Some(&found.kind)
             })
             .cloned();
     };
@@ -437,7 +444,7 @@ fn shrink(program: &Program, found: Failure, jobs: usize) -> Failure {
             .is_some();
     };
     let mut size = best.input.len();
-    while size > 0 {
+    while size > 0 && Instant::now() < enough {
         let cuts = (0..best.input.len())
             .step_by(size)
             .map(|at| splice(&best.input, at, size, b""))
