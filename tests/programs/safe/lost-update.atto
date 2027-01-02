@@ -1,13 +1,13 @@
 // The fix: read and write in one state block after the await.
 define actor Account as
-  let int balance = 100;
+  state { let int balance = 100; }
   susp receive(ActorMail<int> mail): void using state.read, state.write {
     await process.sleep_async(5);
     self.handle_state(critical-write |s| -> { s.balance = s.balance - mail.value; });
   }
 end
 define actor Teller as
-  let ActorRef<Account> target;
+  state { let ActorRef<Account> target; }
   init(ActorRef<Account> target): void using state.write {
     self.handle_state(critical-write |s| -> { s.target = target; });
   }

@@ -1,6 +1,6 @@
 // The fix: a serial actor admits one receive at a time, awaits included.
 define serial actor Seats as
-  let int free = 1;
+  state { let int free = 1; }
   susp receive(ActorMail<int> mail): void using state.read, state.write {
     val int free = self.handle_state(critical-read |s| -> s.free);
     if free > 0 do

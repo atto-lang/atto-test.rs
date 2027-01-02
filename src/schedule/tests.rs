@@ -51,7 +51,10 @@ const PROGRAMS: [(&str, Option<(Class, &str)>); 26] = [
         "racy/reentrant-scan",
         Some((Class::LostUpdate, "Stock.counts")),
     ),
-    ("racy/restart-cleanup", Some((Class::Timing, "Worker.done"))),
+    (
+        "racy/restart-cleanup",
+        Some((Class::Timing, "Worker.finished")),
+    ),
     ("racy/send-after-stop", Some((Class::Shutdown, "Sink"))),
     (
         "racy/sleep-is-not-a-lock",
@@ -504,7 +507,7 @@ fn elements_of_an_array_are_seen_like_fields() {
     let mut text = std::fs::read_to_string(source("random/steps")).unwrap();
     for (from, to) in [
         (
-            "let int x = 1;\n  let int y = 0;",
+            "let int x = 1;\n    let int y = 0;",
             "let Array<int> xy = [1, 0];",
         ),
         ("let int z = 0;", "let Array<int> zs = [0];"),

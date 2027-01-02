@@ -1,12 +1,12 @@
 // Unordered messages touch the same field, but every order gives one result.
 define actor Counter as
-  let int total = 0;
+  state { let int total = 0; }
   receive(ActorMail<int> mail): void using state.write {
     self.handle_state(critical-write |s| -> { s.total = s.total + mail.value; });
   }
 end
 define actor Adder as
-  let ActorRef<Counter> target;
+  state { let ActorRef<Counter> target; }
   init(ActorRef<Counter> target): void using state.write {
     self.handle_state(critical-write |s| -> { s.target = target; });
   }

@@ -5,7 +5,7 @@ define actor Sink as
   }
 end
 define actor Producer as
-  let ActorRef<Sink> target;
+  state { let ActorRef<Sink> target; }
   init(ActorRef<Sink> target): void using state.write {
     self.handle_state(critical-write |s| -> { s.target = target; });
   }

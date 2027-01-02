@@ -9,7 +9,7 @@ define actor Log as
   }
 end
 define actor Producer as
-  let ActorRef<Log> log;
+  state { let ActorRef<Log> log; }
   init(ActorRef<Log> log): void using state.write {
     self.handle_state(critical-write |s| -> { s.log = log; });
   }
