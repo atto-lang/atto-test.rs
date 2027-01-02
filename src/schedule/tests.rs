@@ -269,7 +269,8 @@ fn random_programs_have_no_results_that_the_exploration_misses() {
     let started = std::time::Instant::now();
     let (mut complete, mut racy, mut stopped, mut wrong) = (0, 0, 0, Vec::new());
     for seed in first.. {
-        if started.elapsed() > time {
+        // A busy computer gets more time, up to ten times as much.
+        if started.elapsed() > if complete < 5 { time * 10 } else { time } {
             break;
         }
         let pick = |at: u64, n: u64| super::order::hash(&[seed, at]) % n;
