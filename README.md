@@ -207,9 +207,11 @@ describe "a basket" { b ->
 
 The parameter of a test is named `t` or left out, and that of a describe `b` or
 left out. The statements of a describe go before its first test and run again for
-each test. Only members of `b` can be read, as in `b.name`: `set x <- b` is an
-error, because `x` would still reach the block when an inner `b` hides it. The
-full name of a test includes its describes: run one with
+each test. `b` can only be called, as in `b.name()`, and only in the statements
+of its own describe. It cannot be stored, passed on or read in part, and a test
+or an inner describe cannot use it: `set x <- b` and `set x <- b.part` would
+still reach the block when an inner `b` hides it. The full name of a test
+includes its describes: run one with
 `--case 'a basket/can be filled'`.
 
 The runner scans `tests/` recursively for `test_*` and `*_test` sources with
