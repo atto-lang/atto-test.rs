@@ -26,7 +26,7 @@ const PROGRAMS: [(&str, Option<(Class, &str)>); 26] = [
     ("racy/oversold", Some((Class::StaleDecision, "Seats.free"))),
     ("racy/reentrant-array", Some((Class::LostUpdate, "Stock.counts"))),
     ("racy/reentrant-scan", Some((Class::LostUpdate, "Stock.counts"))),
-    ("racy/restart-cleanup", Some((Class::Order, "Worker.done"))),
+    ("racy/restart-cleanup", Some((Class::Timing, "Worker.done"))),
     ("racy/send-after-stop", Some((Class::Shutdown, "Sink"))),
     ("racy/sleep-is-not-a-lock", Some((Class::Timing, "Worker.ready"))),
     ("racy/use-before-ready", Some((Class::Order, "Cache.value"))),
