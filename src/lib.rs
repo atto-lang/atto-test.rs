@@ -372,7 +372,8 @@ pub fn run(mut args: Vec<OsString>, core_launcher: bool) -> i32 {
         println!(
             r#"usage: atto test [--root DIR] [--effects [--effects-strict] [--file SOURCE]...]
        atto test --blocks [--root DIR] [--case NAME] [--jobs N] [--timeout SECONDS]
-           [--list | --seed N [--record PATH] | --replay PATH]   uses ATTO_TESTKIT_BIN
+           [--list | --seed N [--record PATH] | --replay PATH]
+           [--compiler PATH [--runtime DIR]]   otherwise uses ATTO_TESTKIT_BIN
        atto test --audit [--audit-file SOURCE] [--fail-on SEVERITY] [--audit-format text|json]
        atto test --security | --anti-patterns
        atto test --race FILE.atto...          run compiled programs in every order that matters

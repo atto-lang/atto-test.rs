@@ -10,6 +10,8 @@ struct Options {
     replay: Option<String>,
     list: bool,
     seed: Option<i64>,
+    compiler: Option<String>,
+    runtime: Option<String>,
 }
 
 fn parse_options(args: &[OsString]) -> Result<(Settings, Options), String> {
@@ -32,6 +34,10 @@ fn parse_options(args: &[OsString]) -> Result<(Settings, Options), String> {
             "--blocks" => {}
             "--list" => options.list = true,
             "--case" => options.filter = Some(value()?.to_owned()),
+            #[cfg(unix)]
+            "--compiler" => options.compiler = Some(value()?.into()),
+            #[cfg(unix)]
+            "--runtime" => options.runtime = Some(value()?.into()),
             "--jobs" => {
                 options.jobs = Some(
                     value()?
@@ -50,6 +56,9 @@ fn parse_options(args: &[OsString]) -> Result<(Settings, Options), String> {
             }
             _ => return Err(format!("unexpected named test option {key}")),
         }
+    }
+    if options.runtime.is_some() && options.compiler.is_none() {
+        return Err("--runtime requires --compiler".into());
     }
     if options.record.is_some() && options.seed.is_none()
         || options.replay.is_some() && options.seed.is_some()
@@ -93,8 +102,31 @@ pub(super) fn run(args: &[OsString]) -> Result<i32, String> {
     }
     let (settings, options) = parse_options(args)?;
     let root = settings.root.canonicalize().map_err(|e| e.to_string())?;
-    let driver = std::env::var("ATTO_TESTKIT_BIN")
-        .map_err(|_| "set ATTO_TESTKIT_BIN to a compiler TestKit launcher")?;
+    #[cfg(unix)]
+    let native = options
+        .compiler
+        .as_deref()
+        .map(|compiler| {
+            crate::schedule::named::Native::new(
+                compiler,
+                options.runtime.as_deref(),
+                &root,
+                options.seed,
+                settings.timeout,
+                options.record.as_deref(),
+                options.replay.as_deref(),
+            )
+        })
+        .transpose()?;
+    let (driver, list) = match options.compiler.as_ref() {
+        #[cfg(unix)]
+        Some(_) => (native.as_ref().unwrap().compiler.clone(), "--list-tests"),
+        _ => (
+            std::env::var("ATTO_TESTKIT_BIN")
+                .map_err(|_| "set ATTO_TESTKIT_BIN or pass --compiler for native tests")?,
+            "--list",
+        ),
+    };
     let files: Vec<_> = super::super::discover(&root)?
         .into_iter()
         .filter(|path| is_native_test_path(Path::new(path)))
@@ -108,7 +140,7 @@ pub(super) fn run(args: &[OsString]) -> Result<i32, String> {
         let source = path.to_str().ok_or("invalid file name")?.to_string();
         let result = run_driver(
             &root,
-            &[driver.clone(), "--list".into(), source.clone()],
+            &[driver.clone(), list.into(), source.clone()],
             settings.timeout,
         )?;
         if result.code != Some(0) || result.timed_out {
@@ -158,29 +190,55 @@ pub(super) fn run(args: &[OsString]) -> Result<i32, String> {
                 let mut command = flags.clone();
                 command.extend(["--case".into(), name.clone(), source.clone()]);
                 let project = &root;
-                let job = scope.spawn(move || run_driver(project, &command, settings.timeout));
+                #[cfg(unix)]
+                let runner = native.as_ref();
+                let job = scope.spawn(move || -> Result<(), String> {
+                    #[cfg(unix)]
+                    if let Some(runner) = runner {
+                        let args = [
+                            runner.compiler.clone(),
+                            "--select-test".into(),
+                            name.clone(),
+                            source.clone(),
+                        ];
+                        let selected = run_driver(project, &args, settings.timeout)?;
+                        if selected.code != Some(0)
+                            || selected.timed_out
+                            || sanitizer_finding(&selected.stderr).is_some()
+                        {
+                            return Err(format!("selection failed: {}", selected.stderr));
+                        }
+                        return runner.execute(&selected.output);
+                    }
+                    let result = run_driver(project, &command, settings.timeout)?;
+                    let receipt = format!("ATTO_TEST_PASS\t{name}");
+                    if result.code == Some(0)
+                        && !result.timed_out
+                        && sanitizer_finding(&result.stderr).is_none()
+                        && result
+                            .output
+                            .lines()
+                            .filter(|l| l.starts_with("ATTO_TEST_PASS\t"))
+                            .eq([receipt.as_str()])
+                        && result.output.lines().last() == Some(receipt.as_str())
+                    {
+                        Ok(())
+                    } else {
+                        Err(format!(
+                            "timeout={} status={:?}\n{}\n{}",
+                            result.timed_out, result.code, result.output, result.stderr
+                        ))
+                    }
+                });
                 jobs.push((file, name, job));
             }
             for (file, name, job) in jobs {
-                let result = job.join().map_err(|_| "test worker panicked")??;
-                let receipt = format!("ATTO_TEST_PASS\t{name}");
-                if result.code == Some(0)
-                    && !result.timed_out
-                    && sanitizer_finding(&result.stderr).is_none()
-                    && result
-                        .output
-                        .lines()
-                        .filter(|l| l.starts_with("ATTO_TEST_PASS\t"))
-                        .eq([receipt.as_str()])
-                    && result.output.lines().last() == Some(receipt.as_str())
-                {
-                    println!("PASS {file} {name}");
-                } else {
-                    failures += 1;
-                    eprintln!(
-                        "FAIL {file} {name} timeout={} status={:?}\n{}\n{}",
-                        result.timed_out, result.code, result.output, result.stderr
-                    );
+                match job.join().map_err(|_| "test worker panicked")? {
+                    Ok(()) => println!("PASS {file} {name}"),
+                    Err(reason) => {
+                        failures += 1;
+                        eprintln!("FAIL {file} {name} {reason}");
+                    }
                 }
             }
             Ok(())
@@ -211,6 +269,7 @@ mod tests {
     #[test]
     fn invalid_driver_flags() {
         for words in [
+            "--runtime nowhere",
             "--jobs 0",
             "--jobs 33",
             "--record x",

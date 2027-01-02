@@ -205,3 +205,27 @@ The executable receives `--list FILE` and prints one tab-separated
 does it emit a final tab-separated `ATTO_TEST_PASS` and name. This local
 protocol relies on a trusted launcher and is separate from authenticated
 lifecycle receipts. The Java ActorTestKit main class implements this protocol.
+
+On Unix, use a trusted LLVM or Cranelift compiler and the matching LLVM
+runtime checkout directly for native named tests.
+
+```sh
+atto test --blocks --compiler "$ATTO_COMPILER" --runtime "$ATTO_RUNTIME_DIR" \
+  --case workers --seed 77 --record run.dst
+atto test --blocks --compiler "$ATTO_COMPILER" --runtime "$ATTO_RUNTIME_DIR" \
+  --case workers --replay run.dst
+```
+
+This route uses the compiler's `--list-tests` and `--select-test` operations
+and links the selected source with the same controlled runtime as `--race`.
+The timeout covers discovery, selection and guest execution separately.
+Compilation and linking happen outside that timeout. A receive failure
+fails the test even when the process exits zero. Recording preserves the
+failing schedule and refuses to replace an existing file.
+
+ATTODST v1 captures the ready lanes and selection at every native turn.
+Replay checks the selected source, the complete sequence of choices,
+logical clocks and event summaries. Native recordings are limited to 8 MiB,
+20,000 turns and 4,096 competing choices. Use matching compiler and runtime
+versions. The Java, .NET and WASM drivers use their own scheduling sites
+in the same container format. Replay those traces on the originating backend.

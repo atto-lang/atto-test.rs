@@ -4,6 +4,7 @@
 mod cover;
 mod explore;
 mod fuzz;
+pub(crate) mod named;
 mod order;
 mod pattern;
 mod report;
