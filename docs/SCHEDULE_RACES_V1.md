@@ -102,7 +102,7 @@ nothing left does the report say "every order that can matter".
 
 | Option | Default | |
 | --- | --- | --- |
-| `--budget SECONDS` | 30 | time for each program |
+| `--budget SECONDS` | 30 | time to search in each program; shortening what it found takes up to half as long again |
 | `--max-schedules N` | 50000 | orders for each program |
 | `--jobs N` | half the cores, at most 8 | |
 | `--timeout SECONDS` | 20 | one run |
@@ -169,6 +169,7 @@ atto-index.rs.
   was checked against random orders of random programs, not proved.
 - A lost update is reported even if every order has it. A decision on an old value
   is reported only if some order has another result.
+- It cannot run programs that answer HTTP requests, or that are made for a tenant VM.
 - The number of orders grows quickly with the number of independent senders and
   sleeps. Then the budget ends first, and the report says so.
 - Tested on macOS and Linux, both on arm64. It needs clang 15 or newer.

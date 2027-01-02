@@ -1,0 +1,18 @@
+// A task that polls while main waits: one run with thousands of turns, each of
+// which looks at the timers.
+define actor Counter as
+  state { let int polls = 0; }
+  susp receive(ActorMail<int> mail): void using state.read, state.write {
+    for (let int i = 0; i < mail.value; set i <- i + 1) {
+      await process.sleep_async(0);
+      self.handle_state(critical-write |s| -> { set s.polls <- s.polls + 1; });
+    }
+  }
+end
+pub susp fnc main(): int {
+  val counter = await spawn Counter();
+  counter.send(6000);
+  stop! counter;
+  await counter.get_done();
+  return 0;
+}

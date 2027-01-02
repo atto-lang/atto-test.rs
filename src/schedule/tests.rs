@@ -18,7 +18,7 @@ const LIMITS: Limits = Limits {
     any_exit: false,
 };
 
-const PROGRAMS: [(&str, Option<(Class, &str)>); 25] = [
+const PROGRAMS: [(&str, Option<(Class, &str)>); 26] = [
     ("racy/after-columns", Some((Class::Order, "Log.last"))),
     ("racy/array-order", Some((Class::Order, "Log.lines"))),
     ("safe/array-order", None),
@@ -31,6 +31,7 @@ const PROGRAMS: [(&str, Option<(Class, &str)>); 25] = [
         Some((Class::LostUpdate, "Account.balance")),
     ),
     ("racy/last-writer", Some((Class::Order, "Cell.value"))),
+    ("racy/long-sleep", Some((Class::Timing, ""))),
     (
         "racy/lost-update",
         Some((Class::LostUpdate, "Account.balance")),
@@ -49,7 +50,7 @@ const PROGRAMS: [(&str, Option<(Class, &str)>); 25] = [
         "racy/reentrant-scan",
         Some((Class::LostUpdate, "Stock.counts")),
     ),
-    ("racy/restart-cleanup", Some((Class::Order, "Worker.done"))),
+    ("racy/restart-cleanup", Some((Class::Timing, "Worker.done"))),
     ("racy/send-after-stop", Some((Class::Shutdown, "Sink"))),
     (
         "racy/sleep-is-not-a-lock",
@@ -231,6 +232,48 @@ fn coverage_leads_the_fuzzer_through_a_parser() {
     assert!(
         matches!(lines[..], [b"strict", last] if last.starts_with(b"limit=") && last.len() == 23),
         "{lines:?}"
+    );
+}
+
+/// A step of the scheduler once looked at every wait there could be, and a run
+/// like this one took minutes instead of a second.
+#[test]
+#[ignore = "needs ATTO_COMPILER and ATTO_RUNTIME_DIR"]
+fn a_run_with_thousands_of_turns_is_fast() {
+    let tools = Toolchain::find(Wanted::default()).unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let program = Program {
+        timeout: Duration::from_secs(20),
+        ..program(&tools, "end/polls", work.path())
+    };
+    let run = program.run(&Plan::default()).unwrap();
+    assert_eq!(run.outcome.exit, "0");
+    assert_eq!(run.outcome.state, ["Counter { polls = 6000 }"]);
+    assert!(run.trace.turns.len() > 6000);
+}
+
+#[test]
+#[ignore = "needs ATTO_COMPILER and ATTO_RUNTIME_DIR"]
+fn a_spent_budget_ends_the_search_after_one_run() {
+    let tools = Toolchain::find(Wanted::default()).unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let program = program(&tools, "racy/restart-cleanup", work.path());
+    let result = super::explore::explore(
+        &program,
+        Limits {
+            time: Duration::ZERO,
+            ..LIMITS
+        },
+    )
+    .unwrap();
+    assert_eq!((result.runs, result.exhaustive), (1, false));
+    assert!(
+        result
+            .limits
+            .iter()
+            .any(|limit| limit.contains("time budget")),
+        "{:?}",
+        result.limits
     );
 }
 
