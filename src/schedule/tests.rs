@@ -266,3 +266,31 @@ fn random_programs_have_no_results_that_the_exploration_misses() {
     assert!(wrong.is_empty(), "{} programs: {:#?}", wrong.len(), &wrong[..wrong.len().min(5)]);
     assert!(complete >= 5, "too few programs to say anything");
 }
+
+#[test]
+#[ignore = "needs ATTO_COMPILER and ATTO_RUNTIME_DIR"]
+fn callback_worker_delivery_replay() {
+    use super::replay::{deliveries, recorded_plan};
+    let tools = Toolchain::find(Wanted::default()).unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let workers = program(&tools, "safe/callback-workers", work.path());
+    let mut orders = BTreeSet::new();
+    for seed in 1..=32 {
+        let plan = Plan { picks: vec![], seed: Some(seed) };
+        let run = workers.run(&plan).unwrap();
+        assert!(!run.outcome.failed(), "seed {seed}: {:?}", run.outcome);
+        let order: Vec<_> = deliveries(&run.trace).collect();
+        assert_eq!(order.len(), 2, "seed {seed}: {order:?}");
+        assert_ne!(order[0].1, order[1].1);
+        orders.insert((order[0].1, order[1].1));
+        let recorded = recorded_plan(&run.trace).unwrap();
+        let replay = Plan::parse(&recorded.to_string()).unwrap();
+        for selection in [&plan, &replay] {
+            let repeated = workers.run(selection).unwrap();
+            assert!(repeated.trace.missed.is_empty());
+            assert_eq!(order, deliveries(&repeated.trace).collect::<Vec<_>>(), "seed {seed}, {selection}");
+            assert_eq!(run.outcome, repeated.outcome, "seed {seed}, {selection}");
+        }
+    }
+    assert_eq!(orders.len(), 2, "expected both workers to win first delivery");
+}

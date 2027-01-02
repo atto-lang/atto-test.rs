@@ -7,6 +7,7 @@ mod fuzz;
 mod order;
 mod pattern;
 mod report;
+mod replay;
 mod run;
 mod server;
 #[cfg(test)]
@@ -430,9 +431,15 @@ fn summary(options: &Options, tools: &Toolchain, one: &Tested) -> String {
 }
 
 fn replay(options: &Options, program: &Program, plan: &Plan) -> Result<i32, String> {
-    let run = program.run(plan)?;
+    let mut run = program.run(plan)?;
+    // A program can exit before the native scheduler reaches the final pick.
+    // Such picks never produce the runtime's missed-lane event.
+    let turns = run.trace.turns.len() as u64;
+    run.trace.missed.extend(plan.picks.iter().filter(|(step, _)| *step >= turns).map(|(step, _)| *step));
     if options.json {
-        println!("{{\"schema\":\"atto-race-replay/1\",\"schedule\":{},\"exit\":{},\"failed\":{}}}", report::quote(&plan.to_string()), report::quote(&run.outcome.exit), run.outcome.failed());
+        println!(r#"{{"schema":"atto-race-replay/1","schedule":{},"exit":{},"failed":{},{}}}"#,
+            report::quote(&plan.to_string()), report::quote(&run.outcome.exit),
+            run.outcome.failed() || !run.trace.missed.is_empty(), replay::evidence(&run.trace));
     } else {
         for step in report::steps_of(&run.trace) {
             println!("{step}");

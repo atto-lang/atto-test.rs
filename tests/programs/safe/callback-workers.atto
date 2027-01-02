@@ -1,0 +1,14 @@
+define actor Worker as
+  receive(ActorMail<int> mail): void {
+    val add = |int x, int y| -> x + y;
+    stdio.println(add(mail.value, 1));
+    return;
+  }
+end
+pub fnc main(): int {
+  val first = spawn Worker();
+  val second = spawn Worker();
+  first.send(41);
+  second.send(42);
+  return 0;
+}

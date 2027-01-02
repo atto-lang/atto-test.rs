@@ -168,3 +168,17 @@ atto-index.rs.
 - The number of orders grows quickly with the number of independent senders and
   sleeps. Then the budget ends first, and the report says so.
 - Tested on macOS and Linux, both on arm64. It needs clang 15 or newer.
+
+### Replaying recorded choices
+
+With `--schedule random:77 --json`, the replay object includes
+`recorded_schedule` and an ordered `deliveries` array. Each delivery
+identifies the zero-based scheduler step, actor ID and message sequence
+number. Pass the recorded string back to `--schedule` with the same
+program, inputs and turn limit to select those lanes without the random
+generator. Compare the new delivery list with the original to verify the
+order. The choice list alone cannot identify a different program.
+
+A run with no competing lanes records `default`. A missed choice,
+an opaque trace or more than 4096 competing turns produces a null
+recording. An explicit pick beyond the end of execution fails replay.
