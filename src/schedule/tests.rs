@@ -245,6 +245,8 @@ fn everything_that_begins_ends_once() {
     let names: Vec<&str> = PROGRAMS.iter().map(|one| one.0).chain(ends).collect();
     parallel(3, &names, |name| {
         let program = program(&tools, name, work.path());
+        // In some orders main ends before anything else has begun.
+        let mut began = false;
         for seed in 0..60 {
             let plan = Plan {
                 picks: Vec::new(),
@@ -253,12 +255,13 @@ fn everything_that_begins_ends_once() {
             let trace = program.run(&plan).unwrap().trace;
             let mut events = trace.turns.iter().flat_map(|turn| &turn.events);
             let begins = |event| matches!(event, &Event::Begin { .. } | &Event::Task { .. });
-            assert!(events.any(begins), "{name}: nothing began");
+            began |= events.any(begins);
             // A run that was stopped in the middle leaves some of them open.
             if trace.stopped.is_none() {
                 assert_eq!(bad_life(&trace), None, "{name}: plan {seed}");
             }
         }
+        assert!(began, "{name}: nothing began");
     });
 }
 
