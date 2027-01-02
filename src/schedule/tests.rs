@@ -141,6 +141,31 @@ fn coverage_leads_the_fuzzer_through_a_parser() {
     assert!(matches!(lines[..], [b"strict", last] if last.starts_with(b"limit=") && last.len() == 23), "{lines:?}");
 }
 
+/// A step of the scheduler once looked at every wait there could be, and a run
+/// like this one took minutes instead of a second.
+#[test]
+#[ignore = "needs ATTO_COMPILER and ATTO_RUNTIME_DIR"]
+fn a_run_with_thousands_of_turns_is_fast() {
+    let tools = Toolchain::find(Wanted::default()).unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let program = Program { timeout: Duration::from_secs(20), ..program(&tools, "end/polls", work.path()) };
+    let run = program.run(&Plan::default()).unwrap();
+    assert_eq!(run.outcome.exit, "0");
+    assert_eq!(run.outcome.state, ["Counter { polls = 6000 }"]);
+    assert!(run.trace.turns.len() > 6000);
+}
+
+#[test]
+#[ignore = "needs ATTO_COMPILER and ATTO_RUNTIME_DIR"]
+fn a_spent_budget_ends_the_search_after_one_run() {
+    let tools = Toolchain::find(Wanted::default()).unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let program = program(&tools, "racy/restart-cleanup", work.path());
+    let result = super::explore::explore(&program, Limits { time: Duration::ZERO, ..LIMITS }).unwrap();
+    assert_eq!((result.runs, result.exhaustive), (1, false));
+    assert!(result.limits.iter().any(|limit| limit.contains("time budget")), "{:?}", result.limits);
+}
+
 /// Otherwise a seed does not say which inputs a search tries.
 #[test]
 #[ignore = "needs ATTO_COMPILER and ATTO_RUNTIME_DIR"]

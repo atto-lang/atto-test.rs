@@ -68,6 +68,9 @@ struct Node {
     parent: Option<(usize, Key)>,
 }
 
+const NO_RUNS_LEFT: &str = "the schedule budget ended with more orders to try";
+const NO_TIME_LEFT: &str = "the time budget ended with more orders to try";
+
 /// A plan to run, and the run it changes one order of.
 type Next = (Plan, Option<(usize, Key)>);
 
@@ -147,10 +150,9 @@ pub fn explore_with(program: &Program, input: &Input, limits: Limits) -> Result<
         if waiting == 0 && cover.is_done() {
             break;
         }
-        if left == 0 || started.elapsed() >= limits.time {
+        if left == 0 || (out.runs > 0 && started.elapsed() >= limits.time) {
             out.exhaustive = false;
-            let what = if left == 0 { "schedule" } else { "time" };
-            out.limits.insert(format!("the {what} budget ended with more orders to try"));
+            out.limits.insert((if left == 0 { NO_RUNS_LEFT } else { NO_TIME_LEFT }).into());
             break;
         }
         let size = if out.runs == 0 { 1 } else { left.min(32) };
@@ -179,12 +181,23 @@ pub fn explore_with(program: &Program, input: &Input, limits: Limits) -> Result<
             break;
         }
         wave += 1;
+        // Runs can take seconds, so the time can end in the middle of these.
+        let first = out.runs == 0;
         let results = parallel(limits.jobs, &plans, |(plan, _)| {
-            let run = program.run_with(plan, input)?;
-            followed(plan, &run.trace)?;
-            return Ok((study(&run), run.trace));
+            if !first && started.elapsed() >= limits.time {
+                return None;
+            }
+            return Some(program.run_with(plan, input).and_then(|run| {
+                followed(plan, &run.trace)?;
+                return Ok((study(&run), run.trace));
+            }));
         });
         for ((plan, parent), result) in plans.into_iter().zip(results) {
+            let Some(result) = result else {
+                out.exhaustive = false;
+                out.limits.insert(NO_TIME_LEFT.into());
+                continue;
+            };
             out.runs += 1;
             let (study, trace) = match result {
                 Ok(done) => done,
@@ -239,13 +252,14 @@ pub fn explore_with(program: &Program, input: &Input, limits: Limits) -> Result<
         chained.push(at == 0 || node.parent.as_ref().is_some_and(|(parent, _)| chained[*parent]));
     }
     let mut known: BTreeSet<Outcome> = BTreeSet::new();
+    let enough = started + limits.time.max(started.elapsed()) + limits.time / 2;
     for (node, chained) in nodes.iter().zip(&chained) {
         if *chained { known.insert(node.outcome.clone()); } else { random.push(node.clone()); }
     }
     for node in random {
         if known.insert(node.outcome.clone()) {
             // Write it as few choices, or else as it is: it is a result too.
-            let node = shrink(program, input, &node)?.unwrap_or(node);
+            let node = shrink(program, input, &node, enough)?.unwrap_or(node);
             let key = Key { class: Class::Order, subject: String::new() };
             nodes.push(Node { parent: Some((0, key)), ..node });
         }
@@ -374,7 +388,11 @@ pub fn waits(trace: &Trace) -> String {
 }
 
 /// Writes a random run as picks and drops the ones that do not matter.
-fn shrink(program: &Program, input: &Input, node: &Node) -> Result<Option<Node>, String> {
+/// It tries until `enough`. The plan is then longer than it could be.
+fn shrink(program: &Program, input: &Input, node: &Node, enough: Instant) -> Result<Option<Node>, String> {
+    if Instant::now() >= enough {
+        return Ok(None);
+    }
     let run = program.run_with(&node.plan, input)?;
     let mut picks: Vec<(u64, i64)> = Vec::new();
     for (step, turn) in run.trace.turns.iter().enumerate().filter(|(_, turn)| turn.lanes.len() > 1) {
@@ -390,10 +408,10 @@ fn shrink(program: &Program, input: &Input, node: &Node) -> Result<Option<Node>,
     let Some(mut best) = attempt(&picks) else { return Ok(None) };
     let mut size = picks.len().div_ceil(2);
     let mut tries = 0;
-    while size > 0 && tries < 200 {
+    while size > 0 && tries < 200 && Instant::now() < enough {
         // From the end: the later choices usually only repeat the default.
         let mut end = picks.len();
-        while end > 0 && tries < 200 {
+        while end > 0 && tries < 200 && Instant::now() < enough {
             let start = end.saturating_sub(size);
             let mut shorter = picks.clone();
             shorter.drain(start..end);

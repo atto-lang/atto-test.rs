@@ -150,7 +150,7 @@ impl Toolchain {
         link.arg(self.runtime.join(SCRIPT)).arg(&object).arg(dir);
         link.env("ATTO_SCHEDULE_CONTROL", CONTROL).env("ATTO_RUNTIME_OBJECTS", &self.objects).env("SANITIZE", "0");
         link.env_remove("ATTO_ACTOR_UPGRADE");
-        run("the runtime build", &mut link)?;
+        run("the runtime build", &mut link).map_err(|error| unsupported(&error).map_or(error, str::to_owned))?;
         return self.keep(&dir.join("native-cli"), &kept).map_err(|error| format!("{}: {error}", kept.display()));
     }
 
@@ -178,6 +178,17 @@ impl Toolchain {
     }
 }
 
+/// Programs that need a host other than the one that `--race` controls do not link.
+fn unsupported(error: &str) -> Option<&'static str> {
+    if error.contains("ores_source_http_") {
+        return Some("this program answers HTTP requests, which --race and --fuzz cannot run yet");
+    }
+    if error.contains("oreslang_source_main_init") {
+        return Some("this program has no main that --race and --fuzz can start; is it made for a tenant VM?");
+    }
+    return None;
+}
+
 fn run(what: &str, command: &mut Command) -> Result<Vec<u8>, String> {
     let out = command.output().map_err(|error| format!("{what}: {error}"))?;
     if out.status.success() {
@@ -191,6 +202,14 @@ fn run(what: &str, command: &mut Command) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_for_another_host_is_named_as_such() {
+        // What ld says on macOS and on Linux.
+        assert!(unsupported("Undefined symbols for architecture arm64:\n  \"_ores_source_http_actor_claim\", referenced from:").unwrap().contains("HTTP"));
+        assert!(unsupported("undefined reference to `oreslang_source_main_init'").unwrap().contains("tenant VM"));
+        assert_eq!(unsupported("undefined reference to `ores_source_cli_sleep'"), None);
+    }
 
     #[test]
     fn threads_can_keep_the_same_program_at_once() {
