@@ -9,7 +9,7 @@ use super::toolchain::{Toolchain, Wanted};
 use super::trace::{Event, Trace, MAIN};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const LIMITS: Limits = Limits {
     schedules: 20_000,
@@ -320,6 +320,26 @@ fn coverage_leads_the_fuzzer_through_a_parser() {
         matches!(lines[..], [b"strict", last] if last.starts_with(b"limit=") && last.len() == 23),
         "{lines:?}"
     );
+}
+
+/// Making a failing input smaller ends too when the time is over: each try is a
+/// run, and the runs of a large input can take seconds.
+#[test]
+#[ignore = "needs ATTO_COMPILER and ATTO_RUNTIME_DIR"]
+fn a_failing_input_stays_as_it_is_when_no_time_is_left() {
+    let tools = Toolchain::find(Wanted::default()).unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let program = program(&tools, "fuzz/parser", work.path());
+    let found = super::fuzz::Failure {
+        input: b"one\ntwo\nstrict\nlimit=12345678901234567\nthree\n".to_vec(),
+        plan: Plan::default(),
+        kind: "panic in main".into(),
+    };
+    let shrink = |enough| super::fuzz::shrink(&program, found.clone(), 2, enough).input;
+    assert_eq!(shrink(Instant::now()), found.input);
+    let small = shrink(Instant::now() + Duration::from_secs(60));
+    assert!(small.starts_with(b"strict\nlimit="), "{small:?}");
+    assert_eq!(small.len(), b"strict\n".len() + 23);
 }
 
 /// A step of the scheduler once looked at every wait there could be, and a run

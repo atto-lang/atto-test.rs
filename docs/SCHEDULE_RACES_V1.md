@@ -102,7 +102,7 @@ nothing left does the report say "every order that can matter".
 
 | Option | Default | |
 | --- | --- | --- |
-| `--budget SECONDS` | 30 | time to search in each program; shortening what it found takes up to half as long again |
+| `--budget SECONDS` | 30 | time to search in each program; shortening what it found takes up to half as long again, also with `--fuzz` |
 | `--max-schedules N` | 50000 | orders for each program |
 | `--jobs N` | half the cores, at most 8 | |
 | `--timeout SECONDS` | 20 | one run |
