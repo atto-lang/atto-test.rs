@@ -180,3 +180,28 @@ This documentation does not independently establish
 feature availability or backend parity.
 
 <!-- atto-cli-bootstrap:end -->
+
+## Named test blocks
+
+Set `ATTO_TESTKIT_BIN` to a trusted executable that implements the compiler
+TestKit protocol. From the project root, run the following commands.
+
+```sh
+atto test --blocks --list
+atto test --blocks --jobs 2 --seed 77 --timeout 60
+atto test --blocks --case 'two ready actors' --seed 77 --record run.dst
+atto test --blocks --case 'two ready actors' --replay run.dst
+```
+
+The runner scans `tests/` recursively for `test_*` and `*_test` sources with
+an `.atto` or `.ores` extension. Each selected case runs in a separate process.
+Names are exact. Recording and replay require one match. Trace paths are
+relative to the project root unless absolute. A timeout applies separately
+to discovery and to each execution. A missing match is inconclusive.
+
+The executable receives `--list FILE` and prints one tab-separated
+`ATTO_TEST_CASE` and name per line. It receives scheduling flags followed by
+`--case NAME FILE` to run one test. Only after successful execution and cleanup
+does it emit a final tab-separated `ATTO_TEST_PASS` and name. This local
+protocol relies on a trusted launcher and is separate from authenticated
+lifecycle receipts. The Java ActorTestKit main class implements this protocol.

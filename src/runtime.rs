@@ -1,5 +1,6 @@
 //! Native Oreslang test execution and reproducible byte-corpus fuzzing.
 //! No Python runner, subprocess shell, or guest-authored success receipt.
+mod blocks;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 #[cfg(any(test, not(unix)))]
@@ -1445,6 +1446,9 @@ fn fuzz(root: &Path, config: &toml::Table, settings: &Settings) -> Result<i32, S
 
 pub fn run(args: &[OsString]) -> i32 {
     let result = (|| -> Result<i32, String> {
+        if args.iter().any(|a| a == "--blocks") {
+            return blocks::run(args);
+        }
         let settings = parse(args)?;
         let root = settings.root.canonicalize().map_err(|e| e.to_string())?;
         if !root.is_dir() {
