@@ -193,6 +193,23 @@ atto test --blocks --case 'two ready actors' --seed 77 --record run.dst
 atto test --blocks --case 'two ready actors' --replay run.dst
 ```
 
+```atto
+describe "a basket" { b ->
+  let mut basket = new Basket(2);
+
+  test "can be filled" { t ->
+    basket.put(40);
+    t.assert_true(basket.count() == 42);
+  }
+  test "needs no parameter" { -> check(basket); }
+}
+```
+
+The parameter of a test is named `t` or left out, and that of a describe `b` or
+left out. The statements of a describe go before its first test and run again for
+each test. The full name of a test includes its describes: run one with
+`--case 'a basket/can be filled'`.
+
 The runner scans `tests/` recursively for `test_*` and `*_test` sources with
 an `.atto` or `.ores` extension. Each selected case runs in a separate process.
 Names are exact. Recording and replay require one match. Trace paths are
