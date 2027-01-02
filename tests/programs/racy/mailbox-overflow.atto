@@ -15,7 +15,7 @@ define actor Producer as
     loop {
       if (sent == mail.value) { break; }
       target.send(sent);
-      sent = sent + 1;
+      set sent <- sent + 1;
     }
   }
 end

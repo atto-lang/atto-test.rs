@@ -13,7 +13,7 @@ define actor Stock as
   susp receive(ActorMail<int> mail): void using state.read, state.write {
     val latch = self.handle_state(critical-read |s| -> s.latch);
     if mail.value == 1 do
-      val int before = self.handle_state(critical-read |s| -> { let int t = 0; let int i = 0; while i < s.counts.size do t = t + s.counts[i]; i++; done return t; });
+      val int before = self.handle_state(critical-read |s| -> { let int t = 0; let int i = 0; while i < s.counts.size do set t <- t + s.counts[i]; i++; done return t; });
       await latch.get_done();
       self.handle_state(critical-write |s| -> { s.counts.set(0, before + 1); });
     else
