@@ -1,0 +1,17 @@
+// The first receive sleeps for so long that the second one seems sure to fail
+// before it wakes. Nothing makes it so but the time.
+define actor Worker as
+  susp receive(ActorMail<int> mail): void {
+    if mail.value == 2 do panic! new Error("asked"); fi
+    try { await process.sleep_async(600000); stdio.println("late"); }
+    finally { stdio.println("cleanup"); }
+  }
+end
+pub susp fnc main(): int {
+  val w = await spawn Worker();
+  w.send(1);
+  w.send(2);
+  stop! w;
+  await w.get_done();
+  return 0;
+}

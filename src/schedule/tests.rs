@@ -12,13 +12,14 @@ use std::time::Duration;
 
 const LIMITS: Limits = Limits { schedules: 20_000, time: Duration::from_secs(60), jobs: 4, seed: 1, any_exit: false };
 
-const PROGRAMS: [(&str, Option<(Class, &str)>); 25] = [
+const PROGRAMS: [(&str, Option<(Class, &str)>); 26] = [
     ("racy/after-columns", Some((Class::Order, "Log.last"))),
     ("racy/array-order", Some((Class::Order, "Log.lines"))),
     ("safe/array-order", None),
     ("racy/deadlock", Some((Class::Deadlock, "waits for a value in channel"))),
     ("racy/isolated", Some((Class::LostUpdate, "Account.balance"))),
     ("racy/last-writer", Some((Class::Order, "Cell.value"))),
+    ("racy/long-sleep", Some((Class::Timing, ""))),
     ("racy/lost-update", Some((Class::LostUpdate, "Account.balance"))),
     ("racy/lost-update-array", Some((Class::LostUpdate, "Stock.counts"))),
     ("racy/mailbox-overflow", Some((Class::Overflow, "Sink"))),

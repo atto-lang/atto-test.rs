@@ -260,7 +260,10 @@ pub fn explore_with(program: &Program, input: &Input, limits: Limits) -> Result<
         if known.insert(node.outcome.clone()) {
             // Write it as few choices, or else as it is: it is a result too.
             let node = shrink(program, input, &node, enough)?.unwrap_or(node);
-            let key = Key { class: Class::Order, subject: String::new() };
+            // Every choice that is left is needed. If one lets time pass, the
+            // result depends on how long something slept.
+            let timed = node.plan.picks.iter().any(|pick| pick.1 == TIME);
+            let key = Key { class: if timed { Class::Timing } else { Class::Order }, subject: String::new() };
             nodes.push(Node { parent: Some((0, key)), ..node });
         }
     }
