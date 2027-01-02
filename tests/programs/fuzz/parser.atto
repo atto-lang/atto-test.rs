@@ -8,7 +8,7 @@ pub susp fnc main(): int {
     val line = next.unwrap();
     if line.is_none() do return 0; fi
     val text = line.unwrap();
-    if text eq "strict" do strict = true; fi
+    if text eq "strict" do set strict <- true; fi
     if strict do
       if text.starts_with("limit=") do
         if text.length * 7 eq 161 do panic! new Error("bad limit"); fi
