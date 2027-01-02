@@ -103,15 +103,16 @@ impl Toolchain {
     /// there are any.
     pub fn build(&self, source: &Path, dir: &Path, coverage: bool, arrays: bool) -> Result<PathBuf, String> {
         std::fs::create_dir_all(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
-        let object = self.emit_object(source, dir, coverage, arrays)?;
+        let object = self.emit_object(source, dir, coverage, arrays, false)?;
         self.link_controlled(&object, dir)
     }
 
-    fn emit_object(&self, source: &Path, dir: &Path, coverage: bool, arrays: bool) -> Result<PathBuf, String> {
+    fn emit_object(&self, source: &Path, dir: &Path, coverage: bool, arrays: bool, named: bool) -> Result<PathBuf, String> {
         let mut object = dir.join("guest.o");
         let has_arrays = |code: &[u8]| arrays && code.windows(STATE_ARRAYS.len()).any(|at| at == STATE_ARRAYS);
+        let context: &[&str] = if named { &["--test-context"] } else { &[] };
         if self.cranelift() {
-            let emit = |mode: &str| run("the compiler", Command::new(&self.compiler).arg(mode).arg(source));
+            let emit = |mode: &str| run("the compiler", Command::new(&self.compiler).arg(mode).arg(source).args(context));
             let plain = if coverage { "emit-fuzz-nominal-object-v1" } else { "emit-hosted-nominal-object-v1" };
             let mut bytes = emit(plain).map_err(|error| if coverage && error.contains("usage:") { "--fuzz needs a newer orescranelift (emit-fuzz-nominal-object-v1)".into() } else { error })?;
             if has_arrays(&bytes) {
@@ -122,7 +123,7 @@ impl Toolchain {
             std::fs::write(&object, bytes).map_err(|error| error.to_string())?;
         } else {
             let ir = dir.join("guest.ll");
-            run("the compiler", Command::new(&self.compiler).arg("--emit-nominal-llvm-v1").arg(source).arg("-o").arg(&ir))?;
+            run("the compiler", Command::new(&self.compiler).arg("--emit-nominal-llvm-v1").arg(source).arg("-o").arg(&ir).args(context))?;
             let found = has_arrays(&std::fs::read(&ir).map_err(|error| error.to_string())?);
             let mut command = Command::new(&self.clang);
             command.args(["-Wno-override-module", "-O1", "-c"]).arg(&ir).arg("-o").arg(&object);
@@ -151,7 +152,7 @@ impl Toolchain {
     }
 
     pub(super) fn build_named(&self, source: &Path, dir: &Path) -> Result<NamedBinary, String> {
-        let object = self.emit_object(source, dir, false, true)?;
+        let object = self.emit_object(source, dir, false, true, true)?;
         // Query exported symbols, since string literals may contain ABI names.
         let symbols = run("nm", Command::new("nm").arg("-g").arg(&object))?;
         let symbols = String::from_utf8_lossy(&symbols);

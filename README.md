@@ -232,3 +232,11 @@ logical clocks and event summaries. Native recordings are limited to 8 MiB,
 20,000 turns and 4,096 competing choices. Use matching compiler and runtime
 versions. The Java, .NET and WASM drivers use their own scheduling sites
 in the same container format. Replay those traces on the originating backend.
+
+For named actor cases the CLI passes `--test-context` to the native emitter.
+Use matching compiler and runtime revisions. The test can call
+`t.run_next()` for one available turn and `t.run_until_idle()` to drain
+ready actors. The former returns a Boolean, the latter the number of turns.
+A turn can include actor initialization. Avoid asserting an exact count
+across runtimes. The test root waits for each call to finish. The native
+test driver leaves future timers pending while draining ready work.
