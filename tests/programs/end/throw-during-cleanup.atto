@@ -1,0 +1,22 @@
+// One receive throws while another waits, in its `try` or already in its own
+// `finally`. The cleanup runs to its end in both cases, so `open` is 0 again.
+define actor Worker as
+  state { let int open = 0; }
+  susp receive(ActorMail<int> mail): void using state.read, state.write {
+    if mail.value == 2 do throw! new Error("boom"); fi
+    self.handle_state(critical-write |s| -> { s.open = s.open + 1; });
+    try { await process.sleep_async(5); }
+    finally {
+      await process.sleep_async(1000);
+      self.handle_state(critical-write |s| -> { s.open = s.open - 1; });
+    }
+  }
+end
+pub susp fnc main(): int {
+  val w = spawn Worker();
+  w.send(1);
+  w.send(2);
+  stop! w;
+  await w.get_done();
+  return 0;
+}

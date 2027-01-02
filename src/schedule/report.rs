@@ -289,6 +289,7 @@ fn steps(trace: &Trace, actor: &str, class: Class) -> Vec<String> {
                 Event::Stop { actor, .. } if about(actor) => {
                     format!("stops {}", trace.type_name(actor))
                 }
+                Event::End { cut: true, .. } => "is cut short".into(),
                 Event::End { ok: false, .. } => "fails".into(),
                 _ => continue,
             };

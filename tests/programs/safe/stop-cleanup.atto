@@ -1,0 +1,39 @@
+// The actor is told to stop while a receive waits inside try/finally. Its cleanup
+// writes state and tells another actor.
+define actor Log as
+  state { let int told = 0; }
+  receive(ActorMail<int> mail): void using state.read, state.write {
+    self.handle_state(critical-write |s| -> { s.told = s.told * 10 + mail.value; });
+  }
+end
+define actor Worker as
+  state {
+    let ActorRef<Log> log;
+    let int open = 0;
+    let int done = 0;
+  }
+  init(ActorRef<Log> log): void using state.write {
+    self.handle_state(critical-write |s| -> { s.log = log; });
+  }
+  susp receive(ActorMail<int> mail): void using state.read, state.write {
+    if mail.value == 2 do throw! new Error("boom"); fi
+    val log = self.handle_state(critical-read |s| -> s.log);
+    self.handle_state(critical-write |s| -> { s.open = s.open + 1; });
+    try {
+      await process.sleep_async(5);
+      self.handle_state(critical-write |s| -> { s.done = s.done + 1; });
+    } finally {
+      self.handle_state(critical-write |s| -> { s.open = s.open - 1; });
+      log.send(3);
+    }
+  }
+end
+pub susp fnc main(): int {
+  val log = spawn Log();
+  val w = spawn Worker(log);
+  w.send(1);
+  await process.sleep_async(2);
+  stop! w;
+  await process.sleep_async(50);
+  return 0;
+}

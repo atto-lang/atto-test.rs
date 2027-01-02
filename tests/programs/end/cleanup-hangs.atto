@@ -1,0 +1,22 @@
+// main returns while receives wait, and their cleanup waits longer than it may.
+define actor Worker as
+  state { let int n = 0; }
+  susp receive(ActorMail<int> mail): void using state.read, state.write {
+    try { await process.sleep_async(600000); }
+    finally {
+      await process.sleep_async(600000 * mail.value);
+      self.handle_state(critical-write |s| -> { s.n = s.n + mail.value; });
+    }
+  }
+end
+pub susp fnc main(): int {
+  val a = spawn Worker();
+  val b = spawn Worker();
+  a.send(1);
+  a.send(2);
+  b.send(1);
+  await process.sleep_async(5);
+  stop! a;
+  stop! b;
+  throw! new Error("end");
+}

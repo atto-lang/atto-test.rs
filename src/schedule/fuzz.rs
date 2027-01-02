@@ -110,7 +110,9 @@ pub fn features(run: &Run) -> Vec<u64> {
                 (value < 0).into(),
             ]),
             Event::Wait { frame, kind, .. } => hash(&[6, of(frame), kind.into()]),
-            Event::End { frame, ok } => hash(&[7, of(frame), ok.into()]),
+            Event::End { frame, ok, cut } => {
+                hash(&[7, of(frame), u64::from(ok) + 2 * u64::from(cut)])
+            }
             Event::Stop { actor, .. } => hash(&[8, ty(actor)]),
             _ => continue,
         };

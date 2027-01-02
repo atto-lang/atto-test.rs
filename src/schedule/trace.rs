@@ -45,9 +45,11 @@ pub enum Event {
         kind: u32,
         object: i64,
     },
+    /// `cut`: it did not fail, but its actor restarts or the program ends.
     End {
         frame: i64,
         ok: bool,
+        cut: bool,
     },
     Task {
         frame: i64,
@@ -319,10 +321,15 @@ impl Trace {
                 kind: kind(1)?,
                 object: word(2)?,
             },
-            "E" => Event::End {
-                frame: word(0)?,
-                ok: word(1)? == 1,
-            },
+            "E" => {
+                let how = word(1)?;
+                (0..=2).contains(&how).then_some(())?;
+                Event::End {
+                    frame: word(0)?,
+                    ok: how == 1,
+                    cut: how == 2,
+                }
+            }
             "T" => Event::Task {
                 frame: word(0)?,
                 task: word(1)?,
@@ -535,5 +542,7 @@ mod tests {
         assert!(Trace::parse("atto-schedule 1\nD 0 m 0\nR 9 x 100\n").is_err());
         assert!(Trace::parse("atto-schedule 1\nD 0 m 0\nr 9 0 3 4\n").is_ok());
         assert!(Trace::parse("atto-schedule 1\nD 0 m 0\nr 9 0 4 3\n").is_err());
+        assert!(Trace::parse("atto-schedule 1\nD 0 m 0\nE 9 2\n").is_ok());
+        assert!(Trace::parse("atto-schedule 1\nD 0 m 0\nE 9 3\n").is_err());
     }
 }

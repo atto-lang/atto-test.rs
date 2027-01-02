@@ -715,7 +715,9 @@ impl<'a> Order<'a> {
                 Event::Begin { frame: f, .. } => hash(&[3, frame(f)]),
                 Event::Wait { frame: f, kind, .. } => hash(&[4, frame(f), kind.into()]),
                 Event::Resume { frame: f, kind, .. } => hash(&[5, frame(f), kind.into()]),
-                Event::End { frame: f, ok } => hash(&[6, frame(f), ok.into()]),
+                Event::End { frame: f, ok, cut } => {
+                    hash(&[6, frame(f), u64::from(ok) + 2 * u64::from(cut)])
+                }
                 Event::Task { frame: f, task } => hash(&[7, frame(f), frame(task)]),
                 Event::TaskEnd { task } => hash(&[8, frame(task)]),
                 Event::Ready { actor: a } => hash(&[9, actor(a)]),
